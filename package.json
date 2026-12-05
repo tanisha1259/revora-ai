@@ -1,0 +1,19 @@
+{
+  "name": "revora-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Revora AI — Agentic hotel revenue intelligence and optimization SaaS.",
+  "workspaces": [
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=20.9.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev:web": "npm --workspace @revora/web run dev",
+    "build:web": "npm --workspace @revora/web run build",
+    "lint:web": "npm --workspace @revora/web run lint",
+    "typecheck:web": "npm --workspace @revora/web run typecheck"
+  }
+}

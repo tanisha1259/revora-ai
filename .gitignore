@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Next.js
+.next/
+**/.next/
+out/
+**/out/
+next-env.d.ts
+
+# Python
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Environment files
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Build and test output
+dist/
+build/
+**/dist/
+**/build/
+playwright-report/
+test-results/
+
+# Local data and model artifacts
+data/synthetic/*
+!data/synthetic/.gitkeep
+data/models/
+var/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Vercel
+.vercel/
