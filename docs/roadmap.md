@@ -1,6 +1,6 @@
 # Revora AI — Roadmap
 
-Status: M0 in progress.
+Status: M1.1 database foundation implemented; authentication starts in M1.2.
 Target: functional MVP in approximately 30 days, with a minimal working deployment early.
 
 ## Guiding rules
@@ -17,7 +17,7 @@ Target: functional MVP in approximately 30 days, with a minimal working deployme
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | M0 | Foundation | Monorepo, landing page, health/version API, tests, CI, docs |
-| M1 | Auth and tenancy | Supabase auth, organizations, memberships, roles, RLS, onboarding |
+| M1 | Auth and tenancy | Database foundation (M1.1), Supabase auth, organizations, memberships, roles, RLS, onboarding (M1.2) |
 | M2 | Hotels and policies | Hotels, room types, pricing policies, CRUD UI |
 | M3 | CSV ingestion | Upload, validate, preview, commit, error report, idempotency |
 | M4 | Analytics | Daily metrics, occupancy/ADR/RevPAR, dashboard, data quality |
@@ -34,7 +34,8 @@ Target: functional MVP in approximately 30 days, with a minimal working deployme
 
 - M0: repository, landing page, API skeleton, CI, docs.
 - Deploy the minimal landing page and API early.
-- M1: Supabase auth, organizations, memberships, invitations, roles, RLS.
+- M1.1: PostgreSQL/Supabase database foundation, Alembic, profiles, organizations, memberships, RLS.
+- M1.2: Supabase auth, JWT verification, onboarding, invitations, membership APIs.
 - M2: hotel and room-type management.
 
 ### Week 2 — data and analytics
@@ -154,5 +155,23 @@ Pricing elasticity remains an explicit assumption. No public dataset will be pre
 - [x] Environment examples and dependency manifests added
 - [x] Backend tests added
 - [x] CI workflow added
-- [ ] Final lint, typecheck, build, and tests pass
-- [ ] User review and approval to start M1
+- [x] Final lint, typecheck, build, and tests pass
+- [x] User review and approval to start M1
+
+## M1.1 acceptance checklist
+
+- [x] SQLAlchemy 2.x and Psycopg 3 configured
+- [x] Supabase Session Pooler environment placeholders documented
+- [x] Lazy engine and request-scoped session management
+- [x] Alembic configured with initial tenancy migration
+- [x] Profiles, organizations, and memberships tables
+- [x] UUID keys, foreign keys, unique constraints, indexes, timestamps, role check
+- [x] RLS enabled and forced
+- [x] Least-privilege runtime role and transaction-scoped identity
+- [x] Supabase-compatible role creation with fail-closed `pg_roles` validation
+- [x] Self-elevation and cross-tenant policies
+- [x] Database readiness endpoint
+- [x] Unit tests and prepared local-only integration tests
+- [x] Documentation updated
+- [ ] User approval to execute the cloud migration
+- [ ] User approval to start M1.2

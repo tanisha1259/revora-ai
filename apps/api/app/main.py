@@ -56,4 +56,5 @@ def root() -> dict[str, str]:
         "version": settings.app_version,
         "docs": "/docs",
         "health": "/health",
+        "ready": "/ready",
     }

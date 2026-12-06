@@ -1,6 +1,6 @@
 # Revora AI — Architecture
 
-Status: approved foundation; M0 implementation in progress.
+Status: M1.1 database foundation implemented; authentication starts in M1.2.
 Last updated: 2026-12-05.
 
 ## 1. Product scope
@@ -38,6 +38,8 @@ The LLM is optional. Core analytics, forecasts, pricing, and approvals work with
 | Frontend | Next.js App Router, TypeScript, Tailwind CSS, ESLint |
 | Backend | Python 3.11, FastAPI, Pydantic |
 | Database | PostgreSQL via Supabase |
+| Database access | SQLAlchemy 2.x + Psycopg 3 |
+| Migrations | Alembic |
 | Auth | Supabase Auth |
 | Storage | Supabase Storage |
 | ML | Pandas, NumPy, scikit-learn, XGBoost, SHAP |
@@ -76,6 +78,7 @@ A single deployable backend with clear module boundaries is cheaper, easier to t
 ```text
 apps/web        Next.js landing page and future product UI
 apps/api        FastAPI service
+apps/api/alembic  Database migrations
 docs            Architecture and roadmap
 scripts         Optional PowerShell developer helpers
 .github         CI workflows
@@ -97,38 +100,48 @@ app/
   jobs/                   Job runner abstraction (future)
 ```
 
-Current M0 modules:
+Current modules:
 
-- `core/config.py` — environment-based settings
+- `core/config.py` — environment-based settings, including database and Supabase configuration
 - `core/logging.py` — central logging configuration
 - `core/errors.py` — structured error handlers
 - `core/middleware.py` — request ID and request logging
-- `modules/system/` — health and version service
-- `api/routes/system.py` — `GET /health` and `GET /version`
+- `db/base.py` — SQLAlchemy declarative base and naming conventions
+- `db/session.py` — lazy engine, request-scoped sessions, tenant identity, readiness ping
+- `modules/tenancy/models.py` — profiles, organizations, and memberships
+- `modules/system/` — health, version, and readiness services
+- `api/routes/system.py` — `GET /health`, `GET /version`, and `GET /ready`
+- `alembic/` — migration environment and versioned schema
 
 Future modules are created only when they contain working code and tests. Empty placeholders are prohibited.
 
 ## 7. Authentication and multi-tenancy
 
-Planned for M1.
+The database foundation is implemented in M1.1. JWT verification and authentication APIs start in M1.2.
 
 - Supabase Auth handles signup, login, refresh, and password reset.
-- FastAPI verifies Supabase JWTs using JWKS, issuer, audience, expiry, and subject.
-- The local `users` table mirrors Supabase users.
-- Organizations are tenants. Memberships connect users to organizations with roles.
+- FastAPI will verify Supabase JWTs using JWKS, issuer, audience, expiry, and subject.
+- `profiles.id` references `auth.users.id`. Passwords are never stored in application tables.
+- Organizations are independent tenants. Memberships connect profiles to organizations with roles.
 - API routes include the organization explicitly.
 - Every request validates membership before accessing data.
-- Roles: owner, admin, revenue_manager, analyst, viewer.
+- Roles: owner, admin, analyst, viewer.
 - Cross-tenant resources return `404`.
-- RLS is enabled alongside the authentication milestone, not deferred to the end.
+- RLS is enabled and forced on all three application tables.
 - The runtime database role does not bypass RLS.
 - The service-role key is server-side only and is not used for normal requests.
 
 ## 8. Data model overview
 
+Implemented M1.1 entities:
+
+- `profiles` — application profile linked one-to-one to `auth.users`
+- `organizations` — independent SaaS tenants
+- `organization_memberships` — profile-to-organization roles
+
 Future core entities:
 
-- `users`, `organizations`, `memberships`, `invitations`
+- `invitations`
 - `hotels`, `room_types`, `pricing_policies`
 - `import_batches`, `bookings`
 - `daily_metrics`
@@ -148,6 +161,94 @@ UNIQUE NULLS NOT DISTINCT (hotel_id, room_type_id, stay_date)
 ```
 
 or an equivalent expression index using `COALESCE(room_type_id, sentinel_uuid)`. This prevents duplicate hotel-level rows.
+
+### M1.1 schema
+
+```text
+auth.users (Supabase-managed)
+    │ 1:1
+    ▼
+profiles
+    │ 1:N
+    ▼
+organization_memberships ──────► organizations
+        role: owner | admin | analyst | viewer
+```
+
+Constraints and indexes:
+
+- UUID primary keys.
+- `profiles.id` foreign key to `auth.users.id` with `ON DELETE CASCADE`.
+- `organizations.created_by` foreign key to `profiles.id` with `ON DELETE SET NULL`.
+- Membership foreign keys to organizations and profiles with `ON DELETE CASCADE`.
+- Unique membership on `(organization_id, profile_id)`.
+- Database check constraint on membership role.
+- Index on `organizations.created_by`.
+- Index on `organization_memberships(profile_id)`.
+- Index on `organization_memberships(organization_id, role)`.
+- `created_at` and `updated_at` timestamps; an update trigger maintains `updated_at`.
+
+### M1.1 database roles and tenant isolation
+
+Two cluster roles are created by the initial migration:
+
+| Role | Login | Purpose |
+|---|---|---|
+| `revora_runtime` | Yes, password set manually | Least-privilege runtime login used by SQLAlchemy |
+| `revora_app` | No | RLS-enabled role that owns no tables but has the minimum table privileges |
+
+The runtime connection must log in as `revora_runtime`. The application verifies `current_user` on each new connection and fails closed if a privileged role is used. `revora_runtime` has no direct table privileges.
+
+`revora_runtime` is `NOINHERIT`. On PostgreSQL 16+ the migration grants the `revora_app` membership with `INHERIT FALSE, SET TRUE`, so the runtime role cannot use `revora_app` privileges without an explicit `SET ROLE`. On older PostgreSQL the `NOINHERIT` role attribute provides the same protection. Use the Supabase Session Pooler (`5432`) or a direct connection; do not use the transaction pooler (`6543`) for this transaction-scoped role pattern.
+
+The migration creates missing roles with only ordinary attributes (`NOLOGIN`/`LOGIN`, `NOINHERIT`) and relies on PostgreSQL's safe defaults for `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`. It never sends superuser-class `ALTER ROLE` clauses, because Supabase's `postgres` role has `CREATEROLE` but is not a true superuser. Pre-existing roles are validated from `pg_roles`; if a role already has a privileged attribute, the migration fails closed with SQLSTATE `42501` and requires out-of-band remediation by a PostgreSQL superuser.
+
+The `SECURITY DEFINER` helpers are owned by the migration role. Because a table owner remains subject to `FORCE ROW LEVEL SECURITY`, the migration validates that this owner has `BYPASSRLS` or is a superuser; otherwise the membership helper would recurse through its own policy. The migration does not grant `BYPASSRLS` or transfer ownership.
+
+Each database transaction that serves an authenticated request:
+
+```sql
+SET LOCAL ROLE revora_app;
+SELECT set_config('app.current_user_id', '<verified-profile-uuid>', true);
+```
+
+`SET LOCAL` and `set_config(..., true)` are transaction-scoped. The RLS helper functions read `app.current_user_id()`. Without a verified identity, table access fails closed.
+
+RLS helper functions live in the `app` schema and are `SECURITY DEFINER` with a fixed `search_path = public, pg_temp`. They are owned by the privileged migration role, schema-qualify every table reference, and have `EXECUTE` revoked from `PUBLIC` and granted only to `revora_app`. This avoids recursive policies when memberships are checked from organizations and profiles. The `updated_at` trigger is also `SECURITY DEFINER` with a fixed `search_path`, because the runtime role has only column-level `UPDATE` grants and cannot update `updated_at` directly.
+
+Policy summary:
+
+- `profiles`: users can read their own profile and profiles of users in a shared organization. They can insert and update only their own profile.
+- `organizations`: members can read their organizations. A user can create an organization with themselves as creator. Owners and admins can update the organization name.
+- `organization_memberships`: members can read memberships in their organizations. Owners can add or change any membership. Admins can add or change analyst/viewer memberships. Users cannot change their own role, and admins cannot grant owner/admin roles.
+- Membership deletion prevents self-removal and prevents admins from deleting owners/admins.
+
+Column-level grants further restrict writes: runtime users cannot change organization IDs, profile IDs, `created_at`, or ownership columns through the application role.
+
+Bootstrap sequence for the first profile, organization, and owner:
+
+1. Verify the JWT and set `app.current_user_id`.
+2. Insert `profiles` with `id = app.current_user_id()`.
+3. Insert `organizations` with `created_by = app.current_user_id()`.
+4. Insert `organization_memberships` with `profile_id = app.current_user_id()`, `role = 'owner'`, and the new organization ID. The bootstrap branch of `memberships_insert` requires the caller to be the creator and the organization to have no members.
+5. Commit only after the owner membership exists; otherwise roll back the whole transaction.
+
+The API must not use the service role for bootstrap and must not create an organization without its first owner membership.
+
+Limitations:
+
+- RLS protects against application scoping mistakes, not against a fully compromised runtime credential. A compromised credential could attempt to spoof the transaction-local user ID. Protect and rotate the runtime password.
+- The privileged migration connection bypasses RLS. It must never be used by request handlers or deployed with the runtime service.
+- The Supabase service-role key bypasses RLS. It is not used for normal requests. The migration also revokes table privileges from `service_role` so a leaked service key does not automatically expose tenancy tables.
+- Future tables require their own grants and policies, including revoking Supabase default grants from `anon`, `authenticated`, and `service_role`.
+- Backend authorization and `404` behavior for cross-tenant resources remain mandatory even with RLS.
+- RLS prevents self-role changes and admin-to-owner escalation. It also prevents an owner from removing or demoting themselves.
+- A `BEFORE DELETE OR UPDATE` trigger on `organization_memberships` blocks `revora_app` operations that would remove the last owner. It takes a transaction-scoped advisory lock keyed on the organization ID, so concurrent owner removals serialize and the second transaction sees the committed result. A violation raises SQLSTATE `23514` (`check_violation`).
+- The last-owner guard is `SECURITY INVOKER` and applies only when `current_user = 'revora_app'`. Privileged maintenance and Supabase Auth cascades are allowed to proceed.
+- A privileged role or an `auth.users` cascade deletion can still leave an organization without an owner. M1.2/M1.3 must add an ownership-transfer flow; the guard does not replace it.
+- The runtime engine uses `pool_reset_on_return="rollback"` and resets `ROLE` and `app.current_user_id` on pooled connection checkout. `SET LOCAL` and `set_config(..., true)` remain transaction-scoped.
+- The non-destructive verification script (`apps/api/scripts/verify_tenant_isolation.py`) is the supported way to check RLS against the development Supabase database. The local PostgreSQL integration tests must not be run against Supabase.
+- For live verification, the script accepts two disposable Auth users created through the Supabase dashboard and never inserts into `auth.users`. It validates that both users exist, are distinct, and have no application profile or membership before seeding temporary rows in one transaction that is always rolled back.
 
 ## 9. Metric definitions and data corrections
 
@@ -323,6 +424,10 @@ parse_request → load_context → diagnose → propose_candidates
 - Local frontend ports: 3000 or 3001 when 3000 is occupied.
 - Development CORS allows `http://localhost:3000` and `http://localhost:3001`.
 - Production CORS uses an explicit deployed frontend origin and rejects wildcards.
+- Database: Supabase PostgreSQL through the Session Pooler for IPv4-compatible local and Render connections.
+- Runtime database role: `revora_runtime`, a member of `revora_app`.
+- Migration database role: privileged Supabase `postgres` role, used only by Alembic.
+- Database readiness: `GET /ready`; liveness: `GET /health`.
 
 ### Windows constraints
 
@@ -338,6 +443,9 @@ parse_request → load_context → diagnose → propose_candidates
 - No credentials in source control.
 - JWT verification and membership checks.
 - RLS and application-level tenant scoping.
+- Least-privilege runtime database role with transaction-scoped identity.
+- Privileged migration connection separated from the runtime connection.
+- Explicit CORS origins; wildcards rejected.
 - Append-only audit logs.
 - Upload validation.
 - Rate limiting on expensive endpoints.
@@ -359,3 +467,18 @@ M0 includes only:
 - CI workflow
 
 M0 excludes authentication, database tables, ML, pricing, LangGraph, billing, and dashboards.
+
+## 17. M1.1 boundaries
+
+M1.1 includes only:
+
+- Database configuration and lazy SQLAlchemy sessions
+- Supabase Session Pooler support
+- Alembic configuration and the initial tenancy migration
+- `profiles`, `organizations`, and `organization_memberships`
+- RLS, least-privilege roles, and transaction-scoped identity
+- Database readiness endpoint
+- Unit and prepared integration tests
+- Documentation
+
+M1.1 excludes registration, login, JWT verification, onboarding APIs, hotel data, ML, pricing, LangGraph, billing, and subscriptions.

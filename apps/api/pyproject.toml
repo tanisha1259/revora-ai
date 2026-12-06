@@ -2,6 +2,9 @@
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "integration: requires an explicitly configured local PostgreSQL database",
+]
 
 [tool.ruff]
 line-length = 100

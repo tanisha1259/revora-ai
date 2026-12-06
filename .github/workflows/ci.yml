@@ -58,5 +58,11 @@ jobs:
       - name: Lint
         run: ruff check app tests
 
+      - name: Format check
+        run: ruff format --check app tests
+
+      - name: Validate migration SQL
+        run: alembic upgrade head --sql > /dev/null
+
       - name: Test
         run: pytest
