@@ -14,17 +14,68 @@ const baseProps = {
 export function LogoMark({ className = "h-9 w-9" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 40 40" aria-hidden="true">
-      <defs>
-        <linearGradient id="revora-mark" x1="0" y1="0" x2="40" y2="40">
-          <stop offset="0%" stopColor="#34d399" />
-          <stop offset="100%" stopColor="#2dd4bf" />
-        </linearGradient>
-      </defs>
-      <rect width="40" height="40" rx="12" fill="url(#revora-mark)" />
+      <rect width="40" height="40" rx="10" fill="#146B60" />
       <path
         d="M12 28V12h9.2c4.1 0 6.8 2.2 6.8 5.9 0 2.7-1.5 4.6-3.9 5.4L28 28h-5.3l-3.2-4.3h-2.8V28H12Zm4.7-8.2h4.2c1.7 0 2.8-.8 2.8-2.1 0-1.4-1.1-2.1-2.8-2.1h-4.2v4.2Z"
-        fill="#052e2b"
+        fill="#ffffff"
       />
+    </svg>
+  );
+}
+
+export function OverviewIcon(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <rect x="4" y="4" width="7" height="7" rx="1.5" />
+      <rect x="13" y="4" width="7" height="7" rx="1.5" />
+      <rect x="4" y="13" width="7" height="7" rx="1.5" />
+      <rect x="13" y="13" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+export function HotelIcon(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M4 21V5h16v16" />
+      <path d="M2 21h20" />
+      <path d="M8 9h2M14 9h2M8 13h2M14 13h2" />
+      <path d="M10 21v-4h4v4" />
+    </svg>
+  );
+}
+
+export function AnalyticsIcon(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+    </svg>
+  );
+}
+
+export function LogOutIcon(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M9 4H5v16h4" />
+      <path d="M13 8l4 4-4 4" />
+      <path d="M17 12H9" />
+    </svg>
+  );
+}
+
+export function MenuIcon(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  );
+}
+
+export function ShieldIcon(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 3 4.5 6v5.5c0 4.5 3.1 8.2 7.5 9.5 4.4-1.3 7.5-5 7.5-9.5V6L12 3Z" />
+      <path d="m9 12 2 2 4-4" />
     </svg>
   );
 }

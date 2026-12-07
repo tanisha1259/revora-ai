@@ -1,6 +1,6 @@
 # Revora AI — Architecture
 
-Status: M1.1 database foundation implemented; authentication starts in M1.2.
+Status: M1.1 database foundation, M1.2 authentication, and M1.3 organization onboarding implemented.
 Last updated: 2026-12-07.
 
 ## 1. Product scope
@@ -42,21 +42,38 @@ Current backend modules:
 
 - `core/` — config, logging, structured errors, request middleware
 - `db/` — SQLAlchemy base, lazy engine, request-scoped sessions, tenant identity, readiness
-- `modules/tenancy/` — profiles, organizations, memberships
+- `modules/auth/` — Supabase JWT verification and current-user schemas
+- `modules/tenancy/` — profiles, organizations, memberships, onboarding service
 - `modules/system/` — health, version, readiness
-- `api/routes/` — thin HTTP routers
+- `api/routes/` — thin HTTP routers for system, authentication, and organizations
+- `api/deps.py` — verified-user and RLS-scoped session dependencies
 
 Create a module only when it contains working code and tests. Do not import FastAPI into future ML or agent modules.
 
 ## 4. Authentication and tenancy
 
-Authentication and JWT verification start in M1.2. The M1.1 foundation is:
+Supabase Auth owns credentials and sessions. The Next.js app uses `@supabase/ssr` with HttpOnly cookies and refreshes the session in `proxy.ts`; the browser only holds the publishable key. The API verifies each access token before touching tenant data.
 
 - `profiles.id` references `auth.users.id` with `ON DELETE CASCADE`; passwords are never stored in application tables.
 - Organizations are tenants. Memberships connect profiles to organizations with role `owner`, `admin`, `analyst`, or `viewer`.
 - Every request must validate membership; cross-tenant resources return `404`.
 - RLS is enabled and forced on all three application tables.
 - The service-role key stays server-side and is not used for normal requests.
+
+### JWT verification
+
+`modules/auth/jwt.py` accepts only an explicit algorithm allowlist. It verifies the signature, issuer, audience, expiry, and required claims, then returns the verified `sub` as the profile identity. Asymmetric tokens use the project JWKS (`/auth/v1/.well-known/jwks.json`); legacy projects may use a shared HS256 secret. Missing configuration fails closed with a generic `503`. The API never reads a user ID, organization ID, or role from the request body for identity decisions.
+
+### API surface
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /me` | Ensures the caller's profile exists, then returns verified user, profile, and organization roles |
+| `GET /organizations` | Lists organizations visible to the caller through RLS |
+| `POST /organizations` | Ensures the profile, then creates the organization and first owner membership |
+| `GET /organizations/{id}/memberships` | Lists members after an explicit membership check; otherwise `404` |
+
+The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Planned modules render an explicit "not available in this milestone" state rather than invented metrics.
 
 ### Database roles
 
@@ -84,7 +101,7 @@ Policy summary:
 - `organizations`: members read their organizations; creators create with themselves as creator; owners/admins update the name.
 - `organization_memberships`: members read; owners manage any membership; admins manage analyst/viewer memberships; users cannot change their own role; admins cannot grant owner/admin.
 - Deletion blocks self-removal and admin removal of owners/admins.
-- A `BEFORE DELETE OR UPDATE` trigger blocks `revora_app` from removing the last owner, serializing per organization with an advisory lock. Violations raise `23514`. Privileged roles and `auth.users` cascades are exempt; M1.2/M1.3 must add ownership transfer.
+- A `BEFORE DELETE OR UPDATE` trigger blocks `revora_app` from removing the last owner, serializing per organization with an advisory lock. Violations raise `23514`. Privileged roles and `auth.users` cascades are exempt; ownership transfer is not implemented yet.
 
 Bootstrap sequence for a first profile/organization/owner:
 
@@ -175,8 +192,8 @@ Deployment: Vercel (web), Render (API, plus worker when needed), Supabase (datab
 - Validate LLM output against a strict schema and reject numerically inconsistent text.
 - Dependency and secret scanning in CI.
 
-## 9. M1.1 boundaries
+## 9. M1 boundaries
 
-Included: database configuration, lazy sessions, Session Pooler support, Alembic, the three tenancy tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, unit tests, prepared local integration tests, and documentation.
+Included: database configuration, lazy sessions, Session Pooler support, Alembic, the three tenancy tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
 
-Excluded: registration, login, JWT verification, onboarding APIs, hotel data, ML, pricing, LangGraph, billing, and subscriptions.
+Excluded: ownership transfer, invitations, password reset, MFA, hotel data, CSV ingestion, ML, pricing, LangGraph, billing, and subscriptions.

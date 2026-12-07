@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_jwt_audience: str = "authenticated"
     supabase_jwt_issuer: str | None = None
+    supabase_jwt_secret: SecretStr | None = None
+    supabase_jwks_url: str | None = None
 
     database_url: SecretStr | None = None
     migration_database_url: SecretStr | None = None
@@ -104,6 +106,31 @@ class Settings(BaseSettings):
         if not self.migration_database_url:
             return None
         return self.migration_database_url.get_secret_value()
+
+    def get_supabase_jwt_secret(self) -> str | None:
+        if not self.supabase_jwt_secret:
+            return None
+        return self.supabase_jwt_secret.get_secret_value()
+
+    @property
+    def resolved_supabase_issuer(self) -> str | None:
+        if self.supabase_jwt_issuer:
+            return self.supabase_jwt_issuer.rstrip("/")
+        if self.supabase_url:
+            return f"{self.supabase_url.rstrip('/')}/auth/v1"
+        return None
+
+    @property
+    def resolved_supabase_jwks_url(self) -> str | None:
+        if self.supabase_jwks_url:
+            return self.supabase_jwks_url
+        if self.supabase_url:
+            return f"{self.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+        return None
+
+    @property
+    def supabase_auth_configured(self) -> bool:
+        return bool(self.get_supabase_jwt_secret() or self.resolved_supabase_jwks_url)
 
     @property
     def database_configured(self) -> bool:

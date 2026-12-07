@@ -3,10 +3,12 @@ from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
+    Column,
     DateTime,
     ForeignKey,
     Index,
     String,
+    Table,
     Text,
     UniqueConstraint,
     func,
@@ -16,6 +18,15 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+# Supabase owns this table. It is declared only so SQLAlchemy can resolve the
+# profiles foreign key; the application never creates, migrates, or writes it.
+auth_users = Table(
+    "users",
+    Base.metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True),
+    schema="auth",
+)
 
 
 class Profile(Base):
@@ -94,6 +105,9 @@ class Organization(Base):
             name="name_length",
         ),
         Index("ix_organizations_created_by", "created_by"),
+        # The runtime role has column-level INSERT grants only. Avoid RETURNING
+        # so inserts never depend on SELECT visibility of the new row.
+        {"implicit_returning": False},
     )
 
 
@@ -117,6 +131,9 @@ class OrganizationMembership(Base):
             "role",
         ),
         Index("ix_organization_memberships_profile_id", "profile_id"),
+        # The first membership is inserted before any SELECT policy can see
+        # it, so implicit RETURNING would re-check the membership row.
+        {"implicit_returning": False},
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

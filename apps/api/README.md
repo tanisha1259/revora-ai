@@ -15,7 +15,13 @@ if [ ! -f .env ]; then cp .env.example .env; fi
 ./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8001
 ```
 
-Endpoints: `/health`, `/version`, `/ready`, `/docs`. `/health` never connects to the database; `/ready` returns a generic `503` when the database is unavailable.
+Endpoints: `/health`, `/version`, `/ready`, `/me`, `/organizations`, `/organizations/{id}/memberships`, `/docs`. `/health` never connects to the database; `/ready` returns a generic `503` when the database is unavailable.
+
+`/me` and the organization routes require `Authorization: Bearer <supabase-access-token>`. The API verifies the signature, issuer, audience, expiry, and subject, then uses that verified subject for the profile and RLS identity. It never accepts a user or organization identity from the request body.
+
+## JWT verification
+
+Set `REVORA_SUPABASE_URL` plus `REVORA_SUPABASE_JWT_AUDIENCE` (default `authenticated`). The issuer and JWKS URL are derived from the project URL. Asymmetric signing keys are verified through the project JWKS; legacy HS256 projects use `REVORA_SUPABASE_JWT_SECRET`. Both may be overridden with `REVORA_SUPABASE_JWT_ISSUER` and `REVORA_SUPABASE_JWKS_URL`. Missing configuration fails closed with a generic `503`; invalid tokens return `401`.
 
 ## Database configuration
 
@@ -63,7 +69,7 @@ Key security notes:
 - The migration role needs `BYPASSRLS` or `SUPERUSER` because it owns `SECURITY DEFINER` helpers; the migration validates this and does not grant it.
 - RLS helpers are schema-qualified, pinned to `search_path = public, pg_temp`, and executable only by `revora_app`.
 - Table grants are column-level, and default grants are revoked from `anon`, `authenticated`, and `service_role`.
-- Self-role changes, admin-to-owner escalation, and cross-tenant writes are blocked. A trigger blocks `revora_app` from removing an organization's last owner (`23514`). A privileged role or `auth.users` cascade can still leave an organization ownerless; ownership transfer is planned for M1.2/M1.3.
+- Self-role changes, admin-to-owner escalation, and cross-tenant writes are blocked. A trigger blocks `revora_app` from removing an organization's last owner (`23514`). A privileged role or `auth.users` cascade can still leave an organization ownerless; ownership transfer is not implemented yet.
 
 Bootstrap a new organization in one transaction: insert the profile, generate the organization UUID in Python and insert without `RETURNING`, insert the first owner membership, then read the organization and commit.
 

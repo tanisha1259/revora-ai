@@ -1,400 +1,346 @@
-import { ApiStatus } from "@/components/api-status";
+import Link from "next/link";
+
 import {
   AgentIcon,
+  AnalyticsIcon,
   ArrowIcon,
-  AuditIcon,
   CancellationIcon,
   CheckIcon,
   ForecastIcon,
+  HotelIcon,
   IsolationIcon,
   LogoMark,
   PricingIcon,
+  ShieldIcon,
 } from "@/components/icons";
 
-const features = [
+const capabilities = [
   {
     icon: ForecastIcon,
     title: "Demand forecasting",
     description:
-      "Turn historical booking patterns into daily demand forecasts with baselines, confidence intervals, and honest model evaluation.",
+      "Daily demand views with baselines, confidence intervals, and rolling-origin evaluation.",
   },
   {
     icon: PricingIcon,
     title: "Constrained pricing",
     description:
-      "Explore recommended rates inside rate floors, ceilings, and change limits. Every proposal carries its calculation evidence.",
+      "Rate recommendations that respect floors, ceilings, and maximum daily change limits.",
   },
   {
     icon: CancellationIcon,
     title: "Cancellation intelligence",
     description:
-      "Estimate booking-level cancellation risk and surface the factors behind each prediction, without double-counting risk.",
+      "Booking-level risk with the factors behind each estimate and no double-counted exposure.",
+  },
+  {
+    icon: AnalyticsIcon,
+    title: "Revenue analytics",
+    description:
+      "Occupancy, ADR, and RevPAR calculated from one clear inventory denominator.",
+  },
+  {
+    icon: HotelIcon,
+    title: "Portfolio structure",
+    description:
+      "Organizations, hotels, room types, and policies organized for multi-property teams.",
   },
   {
     icon: AgentIcon,
-    title: "Agentic revenue review",
+    title: "Revenue review",
     description:
-      "LangGraph coordinates analysis, diagnosis, and recommendation drafting. Deterministic tools own every number.",
-  },
-  {
-    icon: IsolationIcon,
-    title: "Tenant isolation",
-    description:
-      "Organization-scoped authorization, database constraints, and row-level security are designed in from the authentication milestone.",
-  },
-  {
-    icon: AuditIcon,
-    title: "Explainable approvals",
-    description:
-      "Pending recommendations are persisted before human review. Approvals and rejections produce an append-only audit trail.",
+      "A guided review workflow where every number comes from deterministic services.",
   },
 ];
 
 const workflow = [
-  {
-    step: "01",
-    title: "Ingest",
-    description:
-      "Upload booking data through a validated CSV workflow. Duplicate imports are safe, and data quality issues are reported clearly.",
-  },
-  {
-    step: "02",
-    title: "Measure",
-    description:
-      "Compute realized occupancy, ADR, RevPAR, cancellation rates, and future booked occupancy as separate, labelled measures.",
-  },
-  {
-    step: "03",
-    title: "Forecast and optimize",
-    description:
-      "Compare a trained model against a baseline, then run constrained pricing scenarios with explicit elasticity assumptions.",
-  },
-  {
-    step: "04",
-    title: "Review and approve",
-    description:
-      "A revenue manager reviews the evidence, approves or rejects the recommendation, and the decision is recorded for audit.",
-  },
-];
-
-const guardrails = [
-  "Deterministic metrics and pricing calculations",
-  "LLM optional at every step",
-  "Synthetic, uploaded, public, and simulated data labelled separately",
-  "Price elasticity treated as an assumption, not a learned fact",
-  "Human approval required before a recommendation becomes active",
-  "No invented customers, results, or model-performance claims",
+  ["01", "Ingest", "Upload booking data through a validated CSV workflow with clear error reporting."],
+  ["02", "Measure", "Separate realized, booked, and forecast occupancy instead of blending them."],
+  ["03", "Decide", "Compare constrained pricing scenarios with explicit assumptions and evidence."],
+  ["04", "Approve", "A revenue manager reviews and approves before anything becomes active."],
 ];
 
 export default function Home() {
   return (
-    <div className="relative min-h-screen overflow-hidden">
-      <div className="pointer-events-none absolute inset-0 hero-glow" />
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[38rem] grid-fade opacity-60" />
+    <div className="min-h-screen bg-canvas">
+      <header className="sticky top-0 z-30 border-b border-line bg-surface">
+        <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-5 lg:px-8">
+          <Link href="/" className="flex items-center gap-3" aria-label="Revora AI home">
+            <LogoMark className="h-8 w-8" />
+            <span className="text-base font-semibold tracking-tight text-ink">Revora AI</span>
+          </Link>
 
-      <header className="relative z-20 border-b border-white/5">
-        <div className="mx-auto flex h-20 w-full max-w-7xl items-center justify-between px-6 lg:px-8">
-          <a href="#" className="flex items-center gap-3" aria-label="Revora AI home">
-            <LogoMark />
-            <span className="text-lg font-semibold tracking-tight text-white">Revora AI</span>
-          </a>
-
-          <nav className="hidden items-center gap-8 text-sm text-slate-300 md:flex">
-            <a className="transition hover:text-white" href="#features">
-              Features
+          <nav className="hidden items-center gap-7 text-sm text-muted md:flex">
+            <a className="transition hover:text-ink" href="#capabilities">
+              Platform
             </a>
-            <a className="transition hover:text-white" href="#workflow">
+            <a className="transition hover:text-ink" href="#workflow">
               Workflow
             </a>
-            <a className="transition hover:text-white" href="#guardrails">
-              Responsible AI
-            </a>
-            <a className="transition hover:text-white" href="#status">
-              Status
+            <a className="transition hover:text-ink" href="#principles">
+              Principles
             </a>
           </nav>
 
-          <a
-            className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-4 py-2 text-sm font-medium text-emerald-200 transition hover:border-emerald-300/50 hover:bg-emerald-400/15"
-            href="#features"
-          >
-            Explore the platform
-            <ArrowIcon className="h-4 w-4" />
-          </a>
+          <div className="flex items-center gap-2">
+            <Link
+              className="hidden rounded-md px-3 py-2 text-sm font-medium text-muted transition hover:text-ink sm:inline-flex"
+              href="/login"
+            >
+              Sign in
+            </Link>
+            <Link
+              className="inline-flex items-center gap-2 rounded-md bg-primary px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover"
+              href="/signup"
+            >
+              Start with Revora
+              <ArrowIcon className="h-4 w-4" />
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="relative z-10">
-        <section className="mx-auto grid w-full max-w-7xl gap-14 px-6 pb-24 pt-20 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:px-8 lg:pb-32 lg:pt-28">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 pulse-soft" />
-              Agentic revenue intelligence for hotels
-            </div>
-
-            <h1 className="mt-7 max-w-3xl text-5xl font-semibold tracking-[-0.045em] text-white sm:text-6xl lg:text-7xl">
-              Predict demand.
-              <br />
-              <span className="bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-200 bg-clip-text text-transparent">
-                Optimize pricing.
-              </span>
-              <br />
-              Maximize revenue.
-            </h1>
-
-            <p className="mt-7 max-w-2xl text-lg leading-8 text-slate-300">
-              Revora AI brings forecasting, cancellation intelligence, and constrained pricing
-              recommendations into one explainable workspace for hotel revenue teams. Every
-              number is computed by deterministic services. Every recommendation can be
-              reviewed by a human.
-            </p>
-
-            <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-              <a
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 px-6 py-3.5 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-950/30 transition hover:bg-emerald-300"
-                href="#features"
-              >
-                See the capability preview
-                <ArrowIcon className="h-4 w-4" />
-              </a>
-              <a
-                className="inline-flex items-center justify-center rounded-xl border border-white/10 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-white/10"
-                href="#workflow"
-              >
-                How the workflow fits together
-              </a>
-            </div>
-
-            <div className="mt-10 flex flex-wrap gap-x-6 gap-y-3 text-sm text-slate-400">
-              {["Deterministic metrics", "Human approval", "LLM optional"].map((item) => (
-                <span className="inline-flex items-center gap-2" key={item}>
-                  <CheckIcon className="h-4 w-4 text-emerald-300" />
-                  {item}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div className="relative">
-            <div className="absolute -inset-6 rounded-[2rem] bg-emerald-400/10 blur-3xl" />
-            <div className="relative overflow-hidden rounded-[1.75rem] border border-white/10 card-sheen p-5 shadow-2xl shadow-slate-950/60">
-              <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-400">
-                    Revenue workspace
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-white">Decision preview</p>
-                </div>
-                <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200">
-                  M0 foundation
-                </span>
+      <main>
+        <section className="border-b border-line bg-surface">
+          <div className="mx-auto grid w-full max-w-7xl gap-12 px-5 py-16 lg:grid-cols-[1.02fr_0.98fr] lg:items-center lg:px-8 lg:py-24">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-md border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-muted">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                Revenue intelligence for hospitality teams
               </div>
 
-              <div className="mt-5 grid gap-3">
-                {[
-                  {
-                    label: "Forecast",
-                    detail: "Daily demand with p10 / p50 / p90 intervals",
-                    tone: "text-emerald-300",
-                  },
-                  {
-                    label: "Guardrails",
-                    detail: "Rate floor, ceiling, and change limits checked",
-                    tone: "text-teal-300",
-                  },
-                  {
-                    label: "Evidence",
-                    detail: "Forecast drivers, constraints, and assumptions attached",
-                    tone: "text-cyan-300",
-                  },
-                  {
-                    label: "Approval",
-                    detail: "Human decision required before activation",
-                    tone: "text-amber-300",
-                  },
-                ].map((row) => (
-                  <div
-                    className="flex items-start gap-3 rounded-xl border border-white/5 bg-slate-950/40 p-3.5"
-                    key={row.label}
-                  >
-                    <span className={`mt-1 h-2 w-2 shrink-0 rounded-full bg-current ${row.tone}`} />
-                    <div>
-                      <p className="text-sm font-medium text-white">{row.label}</p>
-                      <p className="mt-0.5 text-xs leading-5 text-slate-400">{row.detail}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <h1 className="mt-6 max-w-2xl text-4xl font-semibold leading-[1.08] tracking-[-0.035em] text-ink sm:text-5xl">
+                Predict demand. Optimize pricing. Maximize revenue.
+              </h1>
 
-              <div className="mt-5" id="status">
-                <ApiStatus />
-              </div>
-
-              <p className="mt-4 text-[11px] leading-5 text-slate-500">
-                Preview only. Revora AI does not display invented hotel results, customer
-                claims, or model-performance metrics.
+              <p className="mt-6 max-w-xl text-base leading-7 text-muted">
+                Revora AI brings booking analytics, forecasting, cancellation risk, and
+                constrained pricing into one workspace. Every metric is calculated, every
+                recommendation shows its evidence, and every pricing decision stays under human
+                control.
               </p>
+
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Link
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-5 py-3 text-sm font-semibold text-white transition hover:bg-primary-hover"
+                  href="/signup"
+                >
+                  Create your workspace
+                  <ArrowIcon className="h-4 w-4" />
+                </Link>
+                <Link
+                  className="inline-flex items-center justify-center rounded-md border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink transition hover:border-line-strong hover:bg-canvas"
+                  href="/login"
+                >
+                  Sign in to Revora
+                </Link>
+              </div>
+
+              <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3 text-sm text-muted">
+                {["Deterministic metrics", "Human approval", "Tenant-isolated by design"].map(
+                  (item) => (
+                    <span className="inline-flex items-center gap-2" key={item}>
+                      <CheckIcon className="h-4 w-4 text-primary" />
+                      {item}
+                    </span>
+                  ),
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-line bg-canvas p-2 shadow-sm">
+              <div className="rounded-md border border-line bg-surface">
+                <div className="flex items-center justify-between border-b border-line px-5 py-4">
+                  <div>
+                    <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
+                      Workspace preview
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-ink">Revenue overview</p>
+                  </div>
+                  <span className="rounded border border-line px-2 py-1 text-[11px] font-medium text-muted">
+                    No data imported
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-px border-b border-line bg-line sm:grid-cols-4">
+                  {["Occupancy", "ADR", "RevPAR", "Forecast"].map((label) => (
+                    <div className="bg-surface px-4 py-4" key={label}>
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                        {label}
+                      </p>
+                      <p className="tabular mt-2 text-xl font-semibold text-ink">—</p>
+                      <p className="mt-1 text-[11px] text-muted">Awaiting data</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="px-5 py-5">
+                  <div className="flex items-center justify-between text-xs font-medium text-muted">
+                    <span>Forecast horizon</span>
+                    <span>Next 90 days</span>
+                  </div>
+                  <div className="mt-3 flex h-28 items-end gap-1.5 rounded border border-line bg-canvas px-3 pb-3">
+                    {[32, 38, 30, 44, 50, 42, 56, 48, 60, 54, 64, 58].map((height, index) => (
+                      <div
+                        className="flex-1 rounded-t-sm bg-line-strong/60"
+                        key={index}
+                        style={{ height: `${height}%` }}
+                      />
+                    ))}
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-muted">
+                    Forecast charts populate after booking data is imported. Revora does not
+                    display invented hotel results.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        <section className="border-y border-white/5 bg-slate-950/50" id="features">
-          <div className="mx-auto w-full max-w-7xl px-6 py-24 lg:px-8">
-            <div className="max-w-3xl">
-              <p className="text-sm font-medium uppercase tracking-[0.2em] text-emerald-300">
-                Capability preview
+        <section className="mx-auto w-full max-w-7xl px-5 py-16 lg:px-8 lg:py-20" id="capabilities">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
+              Platform
+            </p>
+            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+              One revenue workflow, built around evidence
+            </h2>
+            <p className="mt-4 text-sm leading-6 text-muted">
+              Revora is intentionally modular. Each capability works with deterministic
+              calculations, and the language model remains optional.
+            </p>
+          </div>
+
+          <div className="mt-10 divide-y divide-line rounded-lg border border-line bg-surface">
+            {capabilities.map((feature) => {
+              const Icon = feature.icon;
+              return (
+                <div
+                  className="grid gap-3 px-5 py-5 sm:grid-cols-[2.5rem_1fr] sm:items-start lg:grid-cols-[2.5rem_15rem_1fr]"
+                  key={feature.title}
+                >
+                  <div className="flex h-9 w-9 items-center justify-center rounded-md border border-line bg-canvas text-primary">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-sm font-semibold text-ink">{feature.title}</h3>
+                  <p className="text-sm leading-6 text-muted">{feature.description}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="border-y border-line bg-surface" id="workflow">
+          <div className="mx-auto grid w-full max-w-7xl gap-12 px-5 py-16 lg:grid-cols-[0.85fr_1.15fr] lg:px-8 lg:py-20">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
+                Workflow
               </p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                A revenue workflow built around evidence
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+                From booking data to an approved decision
               </h2>
-              <p className="mt-4 text-base leading-7 text-slate-400">
-                Revora AI is designed to connect the full loop: data ingestion, deterministic
-                analytics, forecasting, constrained optimization, agentic analysis, and human
-                approval. The platform is intentionally modular so each layer can be tested and
-                trusted on its own.
+              <p className="mt-4 max-w-md text-sm leading-6 text-muted">
+                Analysis, recommendation, and approval stay separate. That separation keeps the
+                revenue workflow auditable and prevents generated text from becoming the source
+                of financial truth.
               </p>
+              <div className="mt-6 rounded-md border border-line bg-warning-soft p-4">
+                <p className="flex items-center gap-2 text-sm font-semibold text-warning">
+                  <ShieldIcon className="h-4 w-4" />
+                  Human-in-the-loop by design
+                </p>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  A recommendation becomes active only after an authorized revenue manager
+                  approves it.
+                </p>
+              </div>
             </div>
 
-            <div className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {features.map((feature) => {
-                const Icon = feature.icon;
+            <ol className="divide-y divide-line rounded-lg border border-line">
+              {workflow.map(([step, title, description]) => (
+                <li className="grid gap-2 bg-surface px-5 py-5 sm:grid-cols-[3rem_9rem_1fr]" key={step}>
+                  <span className="tabular text-xs font-semibold text-primary">{step}</span>
+                  <span className="text-sm font-semibold text-ink">{title}</span>
+                  <span className="text-sm leading-6 text-muted">{description}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        <section className="mx-auto w-full max-w-7xl px-5 py-16 lg:px-8 lg:py-20" id="principles">
+          <div className="grid gap-10 lg:grid-cols-2 lg:items-start">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
+                Principles
+              </p>
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+                Built for revenue teams that need to trust the numbers
+              </h2>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                {
+                  icon: IsolationIcon,
+                  title: "Tenant isolation",
+                  body: "Organization-scoped authorization, database constraints, and row-level security.",
+                },
+                {
+                  icon: AnalyticsIcon,
+                  title: "Defined metrics",
+                  body: "Occupancy, ADR, and RevPAR use explicit denominators and stored precision.",
+                },
+                {
+                  icon: ShieldIcon,
+                  title: "Honest assumptions",
+                  body: "Elasticity and data provenance are labelled rather than presented as facts.",
+                },
+                {
+                  icon: CheckIcon,
+                  title: "Auditable decisions",
+                  body: "Approvals are recorded and recommendations keep their calculation evidence.",
+                },
+              ].map((item) => {
+                const Icon = item.icon;
                 return (
-                  <article
-                    className="group rounded-2xl border border-white/10 bg-white/[0.03] p-6 transition hover:-translate-y-0.5 hover:border-emerald-400/25 hover:bg-white/[0.05]"
-                    key={feature.title}
-                  >
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <h3 className="mt-5 text-base font-semibold text-white">{feature.title}</h3>
-                    <p className="mt-2 text-sm leading-6 text-slate-400">{feature.description}</p>
-                  </article>
+                  <div className="rounded-md border border-line bg-surface p-5" key={item.title}>
+                    <Icon className="h-5 w-5 text-primary" />
+                    <h3 className="mt-3 text-sm font-semibold text-ink">{item.title}</h3>
+                    <p className="mt-2 text-sm leading-6 text-muted">{item.body}</p>
+                  </div>
                 );
               })}
             </div>
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-7xl px-6 py-24 lg:px-8" id="workflow">
-          <div className="grid gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
-            <div className="lg:sticky lg:top-28">
-              <p className="text-sm font-medium uppercase tracking-[0.2em] text-emerald-300">
-                Workflow
-              </p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                From booking data to an approved decision
-              </h2>
-              <p className="mt-4 text-base leading-7 text-slate-400">
-                The product is designed to keep analysis, recommendation, and approval as
-                separate steps. That separation is what makes the system auditable and keeps an
-                LLM from becoming the source of financial truth.
-              </p>
-              <div className="mt-8 rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] p-5">
-                <p className="text-sm font-medium text-amber-200">Human-in-the-loop by design</p>
-                <p className="mt-2 text-sm leading-6 text-amber-100/70">
-                  Pending recommendations are stored before the approval step. A recommendation
-                  becomes active only after an authorized revenue manager approves it.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid gap-3">
-              {workflow.map((item) => (
-                <article
-                  className="flex gap-5 rounded-2xl border border-white/10 bg-white/[0.03] p-6"
-                  key={item.step}
-                >
-                  <span className="font-mono text-sm text-emerald-300">{item.step}</span>
-                  <div>
-                    <h3 className="text-base font-semibold text-white">{item.title}</h3>
-                    <p className="mt-2 text-sm leading-6 text-slate-400">{item.description}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section className="border-y border-white/5 bg-slate-950/50" id="guardrails">
-          <div className="mx-auto grid w-full max-w-7xl gap-12 px-6 py-24 lg:grid-cols-2 lg:items-center lg:px-8">
+        <section className="border-t border-line bg-ink">
+          <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-5 py-10 sm:flex-row sm:items-center sm:justify-between lg:px-8">
             <div>
-              <p className="text-sm font-medium uppercase tracking-[0.2em] text-emerald-300">
-                Responsible AI
+              <p className="text-sm font-semibold text-white">Start with a clean revenue workspace</p>
+              <p className="mt-1 text-sm text-slate-300">
+                Create an organization, invite your team, and prepare for your first data import.
               </p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                Built to show its work
-              </h2>
-              <p className="mt-4 text-base leading-7 text-slate-400">
-                Revenue decisions need more than a fluent answer. Revora AI separates
-                calculation from narration, labels data provenance, and keeps the LLM optional.
-                If the provider is unavailable, the core product still works.
-              </p>
-              <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-                <p className="text-sm font-medium text-white">Data reality</p>
-                <p className="mt-2 text-sm leading-6 text-slate-400">
-                  Historical bookings do not contain competitor rates, room inventory, or
-                  causal price elasticity. Revora AI treats those as explicit inputs or
-                  assumptions and never presents them as learned facts.
-                </p>
-              </div>
             </div>
-
-            <ul className="grid gap-3">
-              {guardrails.map((item) => (
-                <li
-                  className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5 text-sm text-slate-300"
-                  key={item}
-                >
-                  <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        <section className="mx-auto w-full max-w-7xl px-6 py-24 lg:px-8">
-          <div className="relative overflow-hidden rounded-3xl border border-emerald-400/20 bg-gradient-to-br from-emerald-400/10 via-slate-900 to-slate-950 p-8 sm:p-12">
-            <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-400/10 blur-3xl" />
-            <div className="relative max-w-3xl">
-              <p className="text-sm font-medium uppercase tracking-[0.2em] text-emerald-300">
-                The foundation is live
-              </p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                An early, honest build of a serious revenue platform
-              </h2>
-              <p className="mt-4 text-base leading-7 text-slate-300">
-                M0 delivers the landing page, API foundation, health checks, structured errors,
-                and automated tests. Authentication, analytics, forecasting, pricing, and
-                agentic workflows follow in reviewed milestones.
-              </p>
-              <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-                <a
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-50"
-                  href="#features"
-                >
-                  Review the capabilities
-                  <ArrowIcon className="h-4 w-4" />
-                </a>
-                <a
-                  className="inline-flex items-center justify-center rounded-xl border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/5"
-                  href="#status"
-                >
-                  Check API connectivity
-                </a>
-              </div>
-            </div>
+            <Link
+              className="inline-flex items-center justify-center gap-2 rounded-md bg-white px-5 py-3 text-sm font-semibold text-ink transition hover:bg-primary-soft"
+              href="/signup"
+            >
+              Create account
+              <ArrowIcon className="h-4 w-4" />
+            </Link>
           </div>
         </section>
       </main>
 
-      <footer className="relative z-10 border-t border-white/5">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-6 py-8 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between lg:px-8">
+      <footer className="bg-surface">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-5 py-6 text-sm text-muted sm:flex-row sm:items-center sm:justify-between lg:px-8">
           <div className="flex items-center gap-2.5">
             <LogoMark className="h-6 w-6" />
-            <span className="font-medium text-slate-300">Revora AI</span>
+            <span className="font-medium text-ink">Revora AI</span>
           </div>
-          <p>Hotel revenue intelligence. Built with deterministic metrics and human approval.</p>
+          <p>Hotel revenue intelligence. Deterministic metrics, human approval.</p>
         </div>
       </footer>
     </div>

@@ -11,9 +11,9 @@ Read this file before changing code. If it conflicts with a direct user instruct
 
 ## Current milestone
 
-**M1.1 — Database foundation and Supabase integration** is complete and live-verified. It includes `profiles`, `organizations`, `organization_memberships`, Alembic migrations, RLS, and a least-privilege runtime role. Registration, login, JWT verification, onboarding APIs, hotels, ML, pricing, LangGraph, billing, and advanced dashboards are not implemented.
+**M1.1 — Database foundation**, **M1.2 — Authentication**, and **M1.3 — Organization onboarding** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, the onboarding flow, and a protected dashboard shell. Hotels, ML, pricing, LangGraph, billing, and advanced dashboards are not implemented.
 
-Do not start M1.2 without explicit approval. Keep the repository small, deployable, and easy to review.
+Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start M2 without explicit approval, and keep the repository small, deployable, and easy to review.
 
 ## Source of truth
 
@@ -31,7 +31,7 @@ If implementation and documentation disagree, stop and reconcile them rather tha
 - Backend: FastAPI, Python 3.11, Pydantic. Keep routers thin; put business rules in services and data access in repositories as modules grow.
 - Database: PostgreSQL on Supabase via SQLAlchemy 2.x and Psycopg 3.
 - Migrations: Alembic. Never use `create_all()` as the production migration mechanism.
-- Auth/storage: Supabase (starts in M1.2).
+- Auth/storage: Supabase. The API verifies Supabase-issued JWTs; the web app uses `@supabase/ssr` for cookie sessions.
 - ML: Pandas, NumPy, scikit-learn, XGBoost, SHAP (future).
 - Agents: LangGraph with a provider-independent LLM adapter (future).
 - Deployment: Vercel (web), Render (API), Supabase (managed services).
@@ -39,6 +39,10 @@ If implementation and documentation disagree, stop and reconcile them rather tha
 - Payments: simulated subscriptions first; Stripe test mode later.
 
 Do not create empty placeholder modules for future features. Create a module only when it has working code and tests.
+
+## UI design direction
+
+Professional hospitality SaaS, close to Linear, Stripe, Vercel, and Mews: calm, dense, and precise rather than decorative. Use the light canvas `#F7F8FA`, white surfaces, deep slate `#172B36` for primary text, teal `#146B60` for primary actions and accents, `#64748B` for secondary text, and `#E2E8F0` for borders. Prefer flat surfaces, 1px borders, small radii, tabular numbers, and generous whitespace. Avoid gradients, glassmorphism, blobs, oversized cards, excessive pills, fake metrics, fake testimonials, and invented charts. Label planned features honestly, and never render placeholder numbers as real data.
 
 ## Repository layout
 
@@ -91,7 +95,7 @@ data              Small sample data; generated data is gitignored
 - Prevent self-elevation and admin-to-owner escalation through RLS and column-level grants.
 - Revoke Supabase default grants from `anon`, `authenticated`, and `service_role` on application tables.
 - Do not expose privileged database credentials to the frontend. Keep Supabase automatic API grants disabled unless a reviewed feature justifies them.
-- RLS-governed operations must not leave an organization without an owner. Privileged roles or `auth.users` cascades can still do so; M1.2/M1.3 must add ownership transfer.
+- RLS-governed operations must not leave an organization without an owner. Privileged roles or `auth.users` cascades can still do so; ownership transfer is deferred and not implemented.
 
 ## Local development
 

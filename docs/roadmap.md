@@ -1,6 +1,6 @@
 # Revora AI — Roadmap
 
-Status: M1.1 database foundation complete and live-verified; authentication starts in M1.2.
+Status: M1.1 database foundation is complete and live-verified. M1.2 authentication and M1.3 organization onboarding are implemented. Ownership transfer remains open.
 Target: functional MVP in roughly 30 days, with a minimal deployment early.
 
 ## Guiding rules
@@ -76,4 +76,18 @@ Evaluate public forecasting datasets for daily or booking-level dates, enough hi
 - [x] Cloud migration applied through `670f4036467f`
 - [x] Live two-user tenant-isolation verification passed
 - [x] Documentation updated
-- [ ] User approval to start M1.2
+- [x] User approval to start M1.2
+
+## M1.2 / M1.3 acceptance
+
+- [x] Supabase email/password signup, login, confirmation, logout, and SSR cookie sessions
+- [x] Session refresh and protected-route redirects through Next.js `proxy.ts`
+- [x] FastAPI JWT verification for signature, issuer, audience, expiry, and verified subject
+- [x] Authenticated `GET /me` returning verified identity and organization roles
+- [x] Profile creation on first request and organization create/list APIs
+- [x] First organization bootstrap: Python UUID, insert without `RETURNING`, owner membership, read-back
+- [x] RLS-scoped identity from the verified JWT; no client-supplied user or role trust
+- [x] Cross-tenant membership listing returns `404`
+- [x] Onboarding form and responsive protected dashboard with labelled planned modules
+- [x] Focused auth, authorization, and onboarding tests; lint, typecheck, and production build pass
+- [ ] Ownership transfer and invitation flows (deferred from M1.2)

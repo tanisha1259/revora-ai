@@ -62,28 +62,28 @@ export function ApiStatus() {
         : "Checking API";
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 backdrop-blur">
+    <div className="rounded-lg border border-line bg-surface p-4">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <span className="relative flex h-2.5 w-2.5">
             {state === "online" ? (
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-40" />
             ) : null}
             <span
               className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
                 state === "online"
-                  ? "bg-emerald-400"
+                  ? "bg-primary"
                   : state === "offline"
-                    ? "bg-rose-400"
-                    : "bg-amber-300"
+                    ? "bg-red-500"
+                    : "bg-amber-500"
               }`}
             />
           </span>
           <div>
-            <p className="text-sm font-medium text-white" aria-live="polite">
+            <p className="text-sm font-medium text-ink" aria-live="polite">
               {label}
             </p>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-muted">
               {state === "online"
                 ? `Revora API v${version ?? "0.1.0"}`
                 : state === "offline"
@@ -100,12 +100,12 @@ export function ApiStatus() {
             setVersion(null);
             void checkConnection();
           }}
-          className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-white/20 hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-muted transition hover:border-line-strong hover:bg-canvas hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
         >
           Retry
         </button>
       </div>
-      <p className="mt-3 truncate text-[11px] text-slate-500" title={API_BASE_URL}>
+      <p className="mt-3 truncate text-[11px] text-muted" title={API_BASE_URL}>
         {API_BASE_URL}
       </p>
     </div>
