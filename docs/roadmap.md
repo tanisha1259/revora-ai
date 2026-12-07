@@ -1,177 +1,79 @@
 # Revora AI — Roadmap
 
-Status: M1.1 database foundation implemented; authentication starts in M1.2.
-Target: functional MVP in approximately 30 days, with a minimal working deployment early.
+Status: M1.1 database foundation complete and live-verified; authentication starts in M1.2.
+Target: functional MVP in roughly 30 days, with a minimal deployment early.
 
 ## Guiding rules
 
-- Ship a working slice early instead of waiting for every feature.
-- Keep the modular monolith.
+- Ship a working slice early rather than waiting for every feature.
+- Keep the modular monolith; add infrastructure only when a feature requires it.
 - Do not fabricate model performance or business results.
-- Keep the LLM optional.
-- Add infrastructure only when a current feature requires it.
-- Every milestone must leave the repository runnable and tested.
+- Keep the LLM optional and all calculations deterministic.
+- Every milestone leaves the repository runnable and tested.
 
-## Milestone overview
+## Milestones
 
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | M0 | Foundation | Monorepo, landing page, health/version API, tests, CI, docs |
-| M1 | Auth and tenancy | Database foundation (M1.1), Supabase auth, organizations, memberships, roles, RLS, onboarding (M1.2) |
+| M1.1 | Database foundation | Tables, Alembic, roles, RLS, readiness, tests |
+| M1.2 | Auth and tenancy | Supabase auth, JWT verification, onboarding, memberships, ownership transfer |
 | M2 | Hotels and policies | Hotels, room types, pricing policies, CRUD UI |
 | M3 | CSV ingestion | Upload, validate, preview, commit, error report, idempotency |
 | M4 | Analytics | Daily metrics, occupancy/ADR/RevPAR, dashboard, data quality |
-| M5 | Forecasting | Baselines, trained model, backtest, intervals, forecast UI |
-| M6 | Cancellation | Public/synthetic dataset model, calibration, risk UI, SHAP |
-| M7 | Pricing and approvals | Constrained optimizer, simulations, recommendations, approvals, audit |
+| M5 | Forecasting | Baselines, trained model, rolling-origin backtest, intervals, UI |
+| M6 | Cancellation | Public/synthetic model, calibration, risk UI, SHAP |
+| M7 | Pricing and approvals | Constrained optimizer, simulations, recommendations, audit |
 | M8 | Agentic AI | LangGraph workflow, assistant, provider adapter, fallback |
 | M9 | Billing | Simulated plans, entitlements, billing UI |
-| M10 | Hardening and deploy | Security, E2E, performance, Render/Vercel deployment, demo |
+| M10 | Hardening | Security, E2E, performance, deployment, synthetic demo |
 
-## 30-day plan
+## 30-day outline
 
-### Week 1 — foundation and tenancy
+- **Week 1:** M0, early deployment, M1.1 database foundation, M1.2 auth/onboarding, M2 hotels.
+- **Week 2:** M3 CSV ingestion, synthetic demo data, M4 metrics/dashboard; deploy the first analytics slice.
+- **Week 3:** evaluate public datasets, M5 forecasting, M6 cancellation.
+- **Week 4:** M7 pricing/approvals, M8 agent workflow, M9 billing, M10 hardening and public demo.
 
-- M0: repository, landing page, API skeleton, CI, docs.
-- Deploy the minimal landing page and API early.
-- M1.1: PostgreSQL/Supabase database foundation, Alembic, profiles, organizations, memberships, RLS.
-- M1.2: Supabase auth, JWT verification, onboarding, invitations, membership APIs.
-- M2: hotel and room-type management.
+Deploy after M0 and again after M4. Do not wait for ML to validate Vercel/Render, CORS, environment variables, health checks, and logs.
 
-### Week 2 — data and analytics
+## MVP boundaries
 
-- M3: CSV upload, validation, preview, commit, error reporting.
-- Generate a clearly labelled synthetic demo dataset.
-- M4: daily metrics and revenue dashboard.
-- Deploy the first usable analytics slice.
+Included: authentication and roles, hotel onboarding, CSV ingestion, revenue analytics, forecasting, cancellation risk, constrained pricing, simulations, explainable recommendations, LangGraph review, AI assistant, human approval, multi-tenant isolation, simulated subscriptions, audit logs, and a public read-only synthetic demo.
 
-### Week 3 — intelligence
-
-- Evaluate suitable public datasets for demand forecasting before finalizing the ML pipeline.
-- M5: baseline forecasting, trained model, rolling-origin backtest, forecast UI.
-- M6: cancellation model using public and synthetic data, calibration, risk UI.
-
-### Week 4 — pricing, agent, and launch
-
-- M7: constrained pricing, simulations, approvals, audit.
-- M8: LangGraph workflow, assistant, fallback, approval interrupt.
-- M9: simulated billing and entitlements.
-- M10: security, E2E, deployment, public synthetic demo, documentation.
-
-## Early deployment strategy
-
-Deploy after M0 and again after M4. The early deployment proves:
-
-- Vercel can build the frontend.
-- Render can run the API.
-- CORS and environment variables work.
-- Health checks and logs are usable.
-
-Do not wait for ML or agent features to validate deployment.
-
-## MVP feature boundaries
-
-### Included
-
-- Hotel onboarding and management
-- Authentication and role-based access
-- CSV booking ingestion
-- Revenue analytics dashboard
-- Occupancy, ADR, RevPAR
-- Demand forecasting
-- Cancellation prediction
-- Constrained pricing recommendations
-- What-if simulations
-- Explainable recommendations
-- LangGraph revenue review workflow
-- AI assistant
-- Human approval
-- Multi-tenant isolation
-- Simulated subscription plans
-- Audit logs
-- Public read-only synthetic demo
-
-### Deferred
-
-- PMS and channel-manager integrations
-- Automatic rate pushing
-- Competitor rate shopping
-- Causal price experiments
-- Profit optimization
-- Mobile app
-- SSO
-- Real payments
-- Multi-region high availability
+Deferred: PMS/channel-manager integration, automatic rate pushing, competitor rate shopping, causal price experiments, profit optimization, mobile, SSO, real payments, and multi-region high availability.
 
 ## Dataset strategy
 
-### Demand forecasting
-
-Before finalizing the ML pipeline, evaluate public datasets for suitability. Criteria:
-
-- Daily or booking-level dates
-- Enough history for seasonal patterns
-- Room inventory or a defensible occupancy denominator
-- Documented license
-- No claim of competitor pricing or causal elasticity
-
-If no suitable dataset exists, use synthetic data for demonstration and clearly state the limitation.
-
-### Cancellation
-
-Use a suitable public booking dataset plus clearly labelled synthetic data. The public dataset is for demonstration and method validation, not proof of performance on a customer’s hotel.
-
-### Pricing
-
-Pricing elasticity remains an explicit assumption. No public dataset will be presented as causal price-response evidence.
+Evaluate public forecasting datasets for daily or booking-level dates, enough history for seasonality, a defensible occupancy denominator, a documented license, and no claim of competitor pricing or causal elasticity. If none is suitable, use clearly labelled synthetic data. Cancellation uses a suitable public booking dataset plus labelled synthetic data. Pricing elasticity remains an explicit assumption, never causal evidence.
 
 ## Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| 30-day scope is ambitious | Ship early; keep M8/M9 minimal; defer polish |
+| Ambitious 30-day scope | Ship early; keep M8/M9 minimal; defer polish |
 | No real hotel data | Synthetic demo plus bring-your-own CSV |
 | No inventory history | Require total rooms and room types; document assumptions |
-| No competitor rates | Out of scope; do not fake them |
-| No causal elasticity | Explicit assumption and sensitivity analysis |
+| No competitor rates / causal elasticity | Out of scope; explicit assumptions and sensitivity analysis |
 | ML leakage | Temporal validation and feature-availability tests |
 | Small data | Baseline fallback and confidence labels |
-| Tenant leak | RLS, authorization, cross-tenant tests |
+| Tenant leak | RLS, backend authorization, cross-tenant tests |
 | LLM hallucination | Deterministic tools, schema validation, template fallback |
-| Free-tier limits | Small images, health checks, upgrade path documented |
-| Windows issues | Git Bash instructions, port conflict workarounds, LF line endings, no Docker requirement in M0 |
+| Free-tier limits | Small images, health checks, documented upgrade path |
+| Windows issues | Git Bash instructions, port workarounds, LF line endings, no Docker in M0 |
 
-## M0 acceptance checklist
+## M1.1 acceptance
 
-- [x] Repository inspected
-- [x] AGENTS.md created
-- [x] Architecture and roadmap documented
-- [x] Monorepo directories created
-- [x] Next.js frontend initialized
-- [x] Landing page implemented
-- [x] FastAPI health/version endpoints implemented
-- [x] CORS, structured errors, and logging configured
-- [x] Frontend connectivity indicator implemented
-- [x] Environment examples and dependency manifests added
-- [x] Backend tests added
-- [x] CI workflow added
-- [x] Final lint, typecheck, build, and tests pass
-- [x] User review and approval to start M1
-
-## M1.1 acceptance checklist
-
-- [x] SQLAlchemy 2.x and Psycopg 3 configured
-- [x] Supabase Session Pooler environment placeholders documented
-- [x] Lazy engine and request-scoped session management
-- [x] Alembic configured with initial tenancy migration
-- [x] Profiles, organizations, and memberships tables
-- [x] UUID keys, foreign keys, unique constraints, indexes, timestamps, role check
-- [x] RLS enabled and forced
+- [x] SQLAlchemy 2.x and Psycopg 3 configured; lazy engines and request-scoped sessions
+- [x] Supabase Session Pooler placeholders documented
+- [x] Alembic initial migration and follow-up explicit organization UUID grant
+- [x] Profiles, organizations, and memberships with constraints and indexes
+- [x] RLS enabled and forced; self-elevation and cross-tenant writes blocked
 - [x] Least-privilege runtime role and transaction-scoped identity
-- [x] Supabase-compatible role creation with fail-closed `pg_roles` validation
-- [x] Self-elevation and cross-tenant policies
-- [x] Database readiness endpoint
-- [x] Unit tests and prepared local-only integration tests
+- [x] Last-owner guard and Supabase-compatible fail-closed role validation
+- [x] `/ready` database readiness endpoint independent of `/health`
+- [x] Unit tests, local-only integration tests, and focused bootstrap regression coverage
+- [x] Cloud migration applied through `670f4036467f`
+- [x] Live two-user tenant-isolation verification passed
 - [x] Documentation updated
-- [ ] User approval to execute the cloud migration
 - [ ] User approval to start M1.2

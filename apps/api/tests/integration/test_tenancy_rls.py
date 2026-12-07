@@ -78,6 +78,38 @@ def _as_user(engine: Engine, user_id: uuid.UUID) -> Iterator[object]:
         yield connection
 
 
+def _bootstrap_organization(connection, profile_id: uuid.UUID, name: str) -> uuid.UUID:
+    """Create a profile's first organization using the corrected bootstrap flow.
+
+    The UUID is generated in Python and passed explicitly. The insert must not
+    use ``RETURNING`` because the application grants column-level INSERT access
+    rather than table-level access.
+    """
+
+    organization_id = uuid.uuid4()
+    connection.execute(
+        text(
+            "INSERT INTO public.organizations (id, name, created_by) "
+            "VALUES (:id, :name, :created_by)"
+        ),
+        {"id": organization_id, "name": name, "created_by": profile_id},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO public.organization_memberships "
+            "(organization_id, profile_id, role) "
+            "VALUES (:organization_id, :profile_id, 'owner')"
+        ),
+        {"organization_id": organization_id, "profile_id": profile_id},
+    )
+    visible = connection.execute(
+        text("SELECT id FROM public.organizations WHERE id = :id"),
+        {"id": organization_id},
+    ).scalar_one_or_none()
+    assert visible == organization_id
+    return organization_id
+
+
 @pytest.fixture(scope="module")
 def database() -> Iterator[Engine]:
     if not TEST_DATABASE_URL:
@@ -286,3 +318,40 @@ def test_admin_can_add_viewer(database: Engine, seeded: Engine):
         ).scalar_one()
 
     assert role == "viewer"
+
+
+def test_bootstrap_flow_creates_first_owner_and_visible_organization(
+    database: Engine, seeded: Engine
+):
+    with _as_user(database, NEW_MEMBER) as connection:
+        organization_id = _bootstrap_organization(connection, NEW_MEMBER, "Bootstrap Organization")
+
+        organization = connection.execute(
+            text("SELECT created_by FROM public.organizations WHERE id = :id"),
+            {"id": organization_id},
+        ).one()
+        membership_role = connection.execute(
+            text(
+                "SELECT role FROM public.organization_memberships "
+                "WHERE organization_id = :organization_id AND profile_id = :profile_id"
+            ),
+            {"organization_id": organization_id, "profile_id": NEW_MEMBER},
+        ).scalar_one()
+
+    assert organization.created_by == NEW_MEMBER
+    assert membership_role == "owner"
+
+
+def test_bootstrap_flow_isolated_from_other_tenants(database: Engine, seeded: Engine):
+    with _as_user(database, NEW_MEMBER) as connection:
+        organization_id = _bootstrap_organization(
+            connection, NEW_MEMBER, "Bootstrap Isolation Organization"
+        )
+
+    with _as_user(database, OUTSIDER) as connection:
+        visible = connection.execute(
+            text("SELECT id FROM public.organizations WHERE id = :id"),
+            {"id": organization_id},
+        ).scalar_one_or_none()
+
+    assert visible is None

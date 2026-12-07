@@ -36,6 +36,9 @@ def test_initial_migration_renders_offline_sql():
     assert "refusing to continue" in rendered
     assert "lacks SUPERUSER and BYPASSRLS" in rendered
     assert "GRANT revora_app TO revora_runtime WITH INHERIT FALSE, SET TRUE" in rendered
+    # The bootstrap flow supplies the organization UUID from Python and cannot
+    # use INSERT ... RETURNING because the runtime role has column-level grants.
+    assert "GRANT INSERT (id) ON TABLE public.organizations TO revora_app" in rendered
     assert "REVOKE ALL ON TABLE public.profiles" in rendered
     assert "FROM service_role" in rendered
     assert "CREATE OR REPLACE FUNCTION app.set_updated_at()" in rendered
