@@ -5,6 +5,10 @@ from sqlalchemy import create_engine, pool
 
 from app.core.config import get_settings, normalize_database_url
 from app.db.base import Base
+from app.modules.bookings import models as booking_models  # noqa: F401
+from app.modules.cancellations import models as cancellation_models  # noqa: F401
+from app.modules.forecasting import models as forecasting_models  # noqa: F401
+from app.modules.hotels import models as hotel_models  # noqa: F401
 from app.modules.tenancy import models  # noqa: F401
 
 config = context.config

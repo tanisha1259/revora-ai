@@ -1,6 +1,6 @@
 # Revora AI — Roadmap
 
-Status: M1.1 database foundation is complete and live-verified. M1.2 authentication and M1.3 organization onboarding are implemented. Ownership transfer remains open.
+Status: M1.1 database foundation is complete and live-verified. M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the deterministic M4 analytics slice, demand forecasting, and cancellation prediction are implemented. Ownership transfer remains open.
 Target: functional MVP in roughly 30 days, with a minimal deployment early.
 
 ## Guiding rules
@@ -18,15 +18,17 @@ Target: functional MVP in roughly 30 days, with a minimal deployment early.
 | M0 | Foundation | Monorepo, landing page, health/version API, tests, CI, docs |
 | M1.1 | Database foundation | Tables, Alembic, roles, RLS, readiness, tests |
 | M1.2 | Auth and tenancy | Supabase auth, JWT verification, onboarding, memberships, ownership transfer |
-| M2 | Hotels and policies | Hotels, room types, pricing policies, CRUD UI |
+| M2 | Hotels | Hotel CRUD, room capacity, currency, timezone, role-based access |
 | M3 | CSV ingestion | Upload, validate, preview, commit, error report, idempotency |
 | M4 | Analytics | Daily metrics, occupancy/ADR/RevPAR, dashboard, data quality |
 | M5 | Forecasting | Baselines, trained model, rolling-origin backtest, intervals, UI |
-| M6 | Cancellation | Public/synthetic model, calibration, risk UI, SHAP |
+| M6 | Cancellation | Resolved-outcome model, calibration, risk bands, UI |
 | M7 | Pricing and approvals | Constrained optimizer, simulations, recommendations, audit |
 | M8 | Agentic AI | LangGraph workflow, assistant, provider adapter, fallback |
 | M9 | Billing | Simulated plans, entitlements, billing UI |
 | M10 | Hardening | Security, E2E, performance, deployment, synthetic demo |
+
+M2 and M3 are complete, including the deterministic M4 metrics slice: stay expansion, realized versus booked revenue, daily/monthly trends, segment and channel breakdowns, and the Analytics UI. The M4 forecasting slice and M5 cancellation model are also implemented: leakage-safe LightGBM models, chronological baselines, stored model versions, forecasts with intervals, and future-booking risk scores. Room types, pricing policies, pricing optimization, and a data-quality exception workflow remain open. Forecast and cancellation metrics reflect synthetic or sample history and are not live accuracy claims.
 
 ## 30-day outline
 
@@ -91,3 +93,33 @@ Evaluate public forecasting datasets for daily or booking-level dates, enough hi
 - [x] Onboarding form and responsive protected dashboard with labelled planned modules
 - [x] Focused auth, authorization, and onboarding tests; lint, typecheck, and production build pass
 - [ ] Ownership transfer and invitation flows (deferred from M1.2)
+
+## M2 / M3 acceptance
+
+- [x] Forward migration `0003_hotels_bookings` for hotels, booking imports, and bookings
+- [x] Forced RLS, least-privilege column grants, and role-aware hotel management
+- [x] Hotel list, create, detail, and edit pages with timezone, currency, capacity, and active state
+- [x] Canonical booking CSV with strict headers, bounded size/rows, and row-level validation
+- [x] Preview counts, validation errors, atomic import, SHA-256 file deduplication, and per-hotel booking deduplication
+- [x] Import history with source and `uploaded` / `synthetic` data labels
+- [x] Downloadable CSV template and deterministic two-year synthetic sample with seasonality and cancellations
+- [x] Realized and booked occupancy, ADR, RevPAR, room revenue, cancellation rate, volume, lead time, and length of stay
+- [x] Date-range and hotel filters, daily/monthly trends, market-segment and channel breakdowns
+- [x] Focused backend tests for authorization, CSV validation, duplicates, and metrics; lint, typecheck, and build pass
+- [ ] Room types and pricing policies (deferred)
+- [ ] Data-quality exception workflow (deferred)
+- [ ] Ownership transfer and invitations (deferred)
+
+## Forecasting and cancellation acceptance
+
+- [x] Forward migration `0005_forecasting_cancellations` for append-only model runs with forced RLS
+- [x] Leakage-safe daily demand features with chronological train, validation, and test splits
+- [x] LightGBM regressor versus seasonal-naive baseline with MAE, RMSE, and WAPE on both splits
+- [x] Recursive nonnegative 7/14/30/90-day forecasts, validation-derived intervals, and capacity flags
+- [x] LightGBM cancellation classifier versus logistic-regression baseline on resolved outcomes only
+- [x] Booking-time-only features, future-confirmed scoring, risk bands, and evidence factors
+- [x] Versioned runs with provenance, cutoff, feature schema, metrics, predictions, and joblib artifacts
+- [x] Owner/admin-only training, tenant isolation, advisory locking, insufficient-data errors, and stale-model flags
+- [x] Flutter-free UI: Forecasting and Cancellation Risk pages with hotel, horizon, and risk filters
+- [ ] Live accuracy claims on uploaded hotel data (deferred until real history is available)
+- [ ] Pricing optimization and LLM narration (deferred)

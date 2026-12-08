@@ -28,6 +28,16 @@ class AppError(Exception):
         self.details = details
 
 
+def sqlstate_from(exc: BaseException) -> str | None:
+    """Return the PostgreSQL SQLSTATE code without exposing query text or data."""
+
+    for candidate in (exc, getattr(exc, "orig", None)):
+        state = getattr(candidate, "sqlstate", None) or getattr(candidate, "pgcode", None)
+        if isinstance(state, str) and len(state) == 5:
+            return state
+    return None
+
+
 def _request_id(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 

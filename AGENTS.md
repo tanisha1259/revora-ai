@@ -11,9 +11,9 @@ Read this file before changing code. If it conflicts with a direct user instruct
 
 ## Current milestone
 
-**M1.1 — Database foundation**, **M1.2 — Authentication**, and **M1.3 — Organization onboarding** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, the onboarding flow, and a protected dashboard shell. Hotels, ML, pricing, LangGraph, billing, and advanced dashboards are not implemented.
+**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, and **cancellation prediction** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, and LightGBM cancellation risk with a logistic baseline.
 
-Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start M2 without explicit approval, and keep the repository small, deployable, and easy to review.
+Pricing optimization, room types, pricing policies, LangGraph, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
 
 ## Source of truth
 
@@ -120,6 +120,13 @@ data              Small sample data; generated data is gitignored
 - Distinguish realized historical occupancy, future booked occupancy, and forecast occupancy.
 - Apply cancellation risk once to the correct base. Handle no-show fees separately from occupancy-based metrics.
 - Use `UNIQUE NULLS NOT DISTINCT` or an equivalent expression index for nullable room-type uniqueness.
+- Booking ingestion is append-only. Reject unknown CSV columns so PII is never silently accepted, bound upload size and rows, and make imports atomic.
+- Prevent duplicate imports per hotel by file hash and duplicate bookings by external booking ID per hotel. Never overwrite an existing booking during import.
+- Expand stays into room nights from arrival to departure. Realized metrics include `checked_in`/`checked_out`; booked metrics add `confirmed`; exclude cancelled and no-show stays from stay metrics.
+- Copy currency from the hotel and reject mixed-currency aggregation. Lock the hotel currency after bookings exist.
+- Replacing synthetic data must require explicit confirmation and delete only `synthetic_sample` imports/bookings, never uploaded rows.
+- Forecast and cancellation models use only information available at the prediction origin. Never use target-day outcomes, status, or post-booking fields as features. Score only future confirmed bookings, exclude unresolved and no-show stays from training targets, and report metrics against a deterministic baseline.
+- Store model versions with provenance, training cutoff, feature schema, metrics, and predictions. Persist artifacts under `REVORA_MODEL_ARTIFACT_DIR`; never deserialize a user upload. Serialize concurrent training per hotel and model kind.
 - Core analytics, forecasting, and pricing must work when the LLM is unavailable.
 
 ## LLM and agent rules

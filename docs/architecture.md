@@ -1,7 +1,7 @@
 # Revora AI — Architecture
 
-Status: M1.1 database foundation, M1.2 authentication, and M1.3 organization onboarding implemented.
-Last updated: 2026-12-07.
+Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, and cancellation prediction are implemented.
+Last updated: 2026-12-08.
 
 ## 1. Product scope
 
@@ -44,8 +44,13 @@ Current backend modules:
 - `db/` — SQLAlchemy base, lazy engine, request-scoped sessions, tenant identity, readiness
 - `modules/auth/` — Supabase JWT verification and current-user schemas
 - `modules/tenancy/` — profiles, organizations, memberships, onboarding service
+- `modules/hotels/` — hotel models, validation, role-aware service
+- `modules/bookings/` — canonical CSV validation, imports, synthetic sample, analytics
+- `modules/forecasting/` — leakage-safe daily demand features, LightGBM training, recursive forecasts, run persistence
+- `modules/cancellations/` — booking-time feature engineering, classification, calibration, future-booking risk scoring
+- `modules/ml/` — shared model-run locking, freshness checks, and artifact persistence
 - `modules/system/` — health, version, readiness
-- `api/routes/` — thin HTTP routers for system, authentication, and organizations
+- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, analytics, forecasting, and cancellations
 - `api/deps.py` — verified-user and RLS-scoped session dependencies
 
 Create a module only when it contains working code and tests. Do not import FastAPI into future ML or agent modules.
@@ -72,8 +77,22 @@ Supabase Auth owns credentials and sessions. The Next.js app uses `@supabase/ssr
 | `GET /organizations` | Lists organizations visible to the caller through RLS |
 | `POST /organizations` | Ensures the profile, then creates the organization and first owner membership |
 | `GET /organizations/{id}/memberships` | Lists members after an explicit membership check; otherwise `404` |
+| `GET/POST /hotels`, `GET/PATCH /hotels/{id}` | Tenant-scoped hotel list, create, read, and edit; owners/admins manage, all members read |
+| `GET /hotels/{id}/bookings` | Paginated canonical bookings, newest arrival first (15 per page in the UI) |
+| `POST /hotels/{id}/bookings/preview` | Validates a CSV and counts new, duplicate, and invalid rows without writing |
+| `POST /hotels/{id}/bookings/import` | Atomically imports valid rows, rejecting duplicate files and bookings |
+| `GET /hotels/{id}/bookings/imports` | Import provenance, source, data label, and duplicate counts |
+| `GET /hotels/{id}/bookings/sample.csv` | Downloads the labelled synthetic dataset |
+| `POST /hotels/{id}/bookings/sample` | Imports the labelled synthetic dataset |
+| `POST /hotels/{id}/bookings/synthetic/replace` | Confirms and replaces only synthetic-sample imports and bookings |
+| `GET /bookings/template.csv` | Downloads the canonical CSV header |
+| `GET /analytics` | Realized and booked occupancy, ADR, RevPAR, revenue, trends, breakdowns, and data labels |
+| `POST /hotels/{id}/forecast/train` | Owner/admin trains a demand model and stores a new version |
+| `GET /hotels/{id}/forecast` | Latest forecast sliced to a 7–90 day horizon, with history, intervals, and metrics |
+| `POST /hotels/{id}/cancellation/train` | Owner/admin trains a cancellation model and scores eligible future bookings |
+| `GET /hotels/{id}/cancellation` | Latest risk scores with optional level filter, distribution, bands, and evidence |
 
-The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Planned modules render an explicit "not available in this milestone" state rather than invented metrics.
+The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Overview, Hotels, hotel detail, Analytics, Forecasting, and Cancellation Risk are functional; Pricing and AI Insights render explicit planned states rather than invented metrics.
 
 ### Database roles
 
@@ -100,6 +119,10 @@ Policy summary:
 - `profiles`: read own profile and profiles in shared organizations; insert/update own profile only.
 - `organizations`: members read their organizations; creators create with themselves as creator; owners/admins update the name.
 - `organization_memberships`: members read; owners manage any membership; admins manage analyst/viewer memberships; users cannot change their own role; admins cannot grant owner/admin.
+- `hotels`: members read; owners/admins insert (with `created_by = app.current_user_id()`) and update. Organization and creator columns are not updatable.
+- `booking_imports`: members read; owners/admins/analysts insert with their own profile as `imported_by`; rows are append-only. Owners/admins can delete only `synthetic_sample` rows.
+- `bookings`: members read; owners/admins/analysts insert only when the hotel and import belong to the same organization. Imports and bookings are never updated in place. Owners/admins can delete only bookings whose import is a `synthetic_sample`.
+- `demand_model_runs`, `cancellation_model_runs`: members read; owners/admins insert with `trained_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store metrics, feature schema, predictions, provenance, and an artifact path.
 - Deletion blocks self-removal and admin removal of owners/admins.
 - A `BEFORE DELETE OR UPDATE` trigger blocks `revora_app` from removing the last owner, serializing per organization with an advisory lock. Violations raise `23514`. Privileged roles and `auth.users` cascades are exempt; ownership transfer is not implemented yet.
 
@@ -131,7 +154,15 @@ Limitations:
 - No-show fees are separate from room revenue and do not inflate occupancy or ADR.
 - Allow `rooms_sold > rooms_available` but flag overbooking; do not silently clamp historical facts.
 
-Every dataset and derived output carries `data_origin`: `uploaded`, `synthetic`, `public_dataset`, or `simulated`. Never mix synthetic and uploaded data silently. Derived rows inherit their source origin; the UI labels synthetic and simulated outputs; the public demo is read-only and synthetic.
+Canonical booking fields are `booking_id`, `booking_date`, `arrival_date`, `departure_date`, `status` (`confirmed`, `checked_in`, `checked_out`, `cancelled`, `no_show`), `room_quantity`, `adr`, `market_segment`, `room_type`, and `channel`. Unknown CSV columns are rejected so guest PII is never silently accepted.
+
+Stays expand to room nights from arrival to departure. A booking contributes `room_quantity × nights` and `ADR × room_quantity × nights` to each stay date. Realized metrics include `checked_in` and `checked_out` nights that have already occurred; future and current-night room nights count as booked only. Booked metrics add `confirmed`. Cancelled and no-show stays are excluded from both. Stays are clipped to the reporting range, and booking volume counts arrivals inside it.
+
+Every file is hashed with SHA-256 and a hotel cannot import the same file twice. Booking IDs are unique per hotel; existing IDs are skipped during import, and duplicate IDs inside one file fail validation. Imports are atomic: either the provenance record and all new bookings commit, or nothing does. Replacing the synthetic sample deletes only `synthetic_sample` imports and bookings, then imports a fresh currency- and capacity-aware sample in bounded batches; uploaded rows are never selected. Database failures log a sanitized stage and SQLSTATE while still returning `503`.
+
+Booking currency is copied from the hotel and cannot change after bookings exist. Analytics rejects mixed currencies rather than aggregating them. Room capacity is the current capacity for every reporting date; inventory history is not modeled yet.
+
+Every dataset and derived output carries `data_origin`: `uploaded`, `synthetic`, `public_dataset`, or `simulated`. Never mix synthetic and uploaded data silently. Derived rows inherit their source origin; the UI labels synthetic, uploaded, and mixed outputs on Analytics and Overview; the public demo is read-only and synthetic. The bundled sample is generated deterministically with seasonality, cancellations, currency-aware rates, and capacity-aware demand, and is marked `synthetic` in import history.
 
 Use `UNIQUE NULLS NOT DISTINCT` (or an equivalent expression index) for nullable room-type uniqueness, so hotel-level rows cannot duplicate.
 
@@ -164,7 +195,7 @@ Tools are typed and allowlisted. The LLM may classify intent, choose tools, and 
 
 ## 7. API and deployment
 
-Business endpoints will use `/v1`; system endpoints are `/health`, `/version`, and `/ready`. Responses are JSON with structured errors:
+Business endpoints currently use unprefixed paths such as `/hotels` and `/analytics`; moving them under `/v1` is deferred until the public API stabilizes. System endpoints are `/health`, `/version`, and `/ready`. Responses are JSON with structured errors:
 
 ```json
 {
@@ -192,8 +223,8 @@ Deployment: Vercel (web), Render (API, plus worker when needed), Supabase (datab
 - Validate LLM output against a strict schema and reject numerically inconsistent text.
 - Dependency and secret scanning in CI.
 
-## 9. M1 boundaries
+## 9. Current boundaries (M1–M3)
 
-Included: database configuration, lazy sessions, Session Pooler support, Alembic, the three tenancy tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
+Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, stored model versions, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
 
-Excluded: ownership transfer, invitations, password reset, MFA, hotel data, CSV ingestion, ML, pricing, LangGraph, billing, and subscriptions.
+Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, pricing optimization, LangGraph, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, and cancellation probabilities are historical estimates rather than guest intent or financial guarantees.

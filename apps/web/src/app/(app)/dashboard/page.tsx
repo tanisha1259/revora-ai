@@ -1,20 +1,26 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { DataProvenance } from "@/components/app/data-provenance";
 import { ArrowIcon, CheckIcon } from "@/components/icons";
+import {
+  ApiError,
+  fetchAnalytics,
+  listBookingImports,
+  listHotels,
+  type AnalyticsResponse,
+  type BookingImportHistoryItem,
+} from "@/lib/api";
 import { getMe, requireAuth } from "@/lib/auth";
+import {
+  formatCurrency,
+  formatMoneyExact,
+  formatNumber,
+  formatPercent,
+} from "@/lib/format";
 
 export const metadata = { title: "Overview" };
 export const instant = false;
-
-const readiness = [
-  ["Organization", "Ready", true],
-  ["Team membership", "Owner", true],
-  ["Hotel portfolio", "Not configured", false],
-  ["Booking data", "Not imported", false],
-  ["Revenue analytics", "Awaiting data", false],
-  ["Forecasting", "Planned", false],
-] as const;
 
 export default async function DashboardPage() {
   const { accessToken } = await requireAuth();
@@ -24,6 +30,141 @@ export default async function DashboardPage() {
 
   const me = await getMe(accessToken);
   const organization = me.organizations[0];
+  const hotels = await listHotels(accessToken, organization.id);
+  const activeHotels = hotels.filter((hotel) => hotel.is_active);
+  const focusHotel = activeHotels[0] ?? hotels[0];
+
+  let analytics: AnalyticsResponse | null = null;
+  let imports: BookingImportHistoryItem[] = [];
+  if (focusHotel) {
+    const end = new Date();
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - 29);
+    const [analyticsResult, importsResult] = await Promise.allSettled([
+      fetchAnalytics(
+        accessToken,
+        focusHotel.id,
+        start.toISOString().slice(0, 10),
+        end.toISOString().slice(0, 10),
+      ),
+      listBookingImports(accessToken, focusHotel.id),
+    ]);
+    if (analyticsResult.status === "fulfilled") {
+      analytics = analyticsResult.value;
+    } else if (!(analyticsResult.reason instanceof ApiError)) {
+      throw analyticsResult.reason;
+    }
+    if (importsResult.status === "fulfilled") {
+      imports = importsResult.value;
+    } else if (!(importsResult.reason instanceof ApiError)) {
+      throw importsResult.reason;
+    }
+  }
+
+  const importCount = imports.length;
+  const datasetLabels = Array.from(
+    new Set(imports.map((item) => item.data_label)),
+  );
+  const hasBookings = importCount > 0;
+  const hasStayNights = Boolean(analytics && analytics.kpis.booked.room_nights > 0);
+
+  const kpis = analytics
+    ? [
+        {
+          label: "Occupancy",
+          value: formatPercent(analytics.kpis.realized.occupancy),
+          hint: "Realized, last 30 days",
+        },
+        {
+          label: "ADR",
+          value: formatMoneyExact(analytics.kpis.realized.adr, analytics.currency),
+          hint: "Room revenue only",
+        },
+        {
+          label: "RevPAR",
+          value: formatMoneyExact(analytics.kpis.realized.revpar, analytics.currency),
+          hint: "Per available room",
+        },
+        {
+          label: "Room revenue",
+          value: formatCurrency(
+            analytics.kpis.realized.room_revenue,
+            analytics.currency,
+          ),
+          hint: "Realized stays",
+        },
+      ]
+    : null;
+
+  const readiness = [
+    ["Organization", "Ready", true],
+    ["Team membership", organization.role.replace(/^\w/, (c) => c.toUpperCase()), true],
+    [
+      "Hotel portfolio",
+      hotels.length === 0
+        ? "Not configured"
+        : `${hotels.length} propert${hotels.length === 1 ? "y" : "ies"}`,
+      hotels.length > 0,
+    ],
+    [
+      "Booking data",
+      hasBookings
+        ? datasetLabels.length > 1
+          ? "Mixed dataset"
+          : datasetLabels.includes("synthetic")
+            ? "Synthetic sample"
+            : "Imported"
+        : "Not imported",
+      hasBookings,
+    ],
+    ["Revenue analytics", hasStayNights ? "Available" : "Awaiting data", hasStayNights],
+    [
+      "Demand forecast",
+      hasStayNights ? "Ready to train" : "Awaiting history",
+      hasStayNights,
+    ],
+    [
+      "Cancellation risk",
+      hasStayNights ? "Ready to train" : "Awaiting outcomes",
+      hasStayNights,
+    ],
+  ] as const;
+
+  const setupSteps = [
+    {
+      step: "01",
+      title: "Create your hotel",
+      done: hotels.length > 0,
+      body:
+        hotels.length > 0
+          ? `${hotels.length} propert${hotels.length === 1 ? "y" : "ies"} configured.`
+          : "Define the property, room count, and reporting context.",
+    },
+    {
+      step: "02",
+      title: "Import bookings",
+      done: hasBookings,
+      body: hasBookings
+        ? `${formatNumber(importCount)} import${importCount === 1 ? "" : "s"} recorded with provenance.`
+        : "Validate a CSV before committing any revenue records.",
+    },
+    {
+      step: "03",
+      title: "Review analytics",
+      done: hasStayNights,
+      body: hasStayNights
+        ? "Realized and booked metrics are available."
+        : "Occupancy, ADR, and RevPAR appear once stay nights exist.",
+    },
+  ];
+
+  const nextStep = !hotels.length
+    ? "Next: create your first hotel to unlock imports and analytics."
+    : !hasBookings
+      ? "Next: import a validated CSV or the labelled synthetic sample."
+      : !hasStayNights
+        ? "Next: widen the date range or import stay nights that have already occurred."
+        : "Next: train the demand and cancellation models, then review their chronological metrics.";
 
   return (
     <div className="space-y-8">
@@ -34,35 +175,48 @@ export default async function DashboardPage() {
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Overview</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            This workspace is ready for hotels and booking data. Revenue metrics stay empty until
-            a validated import is connected.
+            {focusHotel
+              ? `Realized performance for ${focusHotel.name} over the last 30 days. Booked and projected revenue is separated in Analytics.`
+              : "Add a property, import validated booking data, and revenue metrics will appear here. No placeholder numbers are shown."}
           </p>
         </div>
         <Link
           className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-primary-hover"
-          href="/dashboard/hotels"
+          href={hotels.length ? "/dashboard/analytics" : "/dashboard/hotels"}
         >
-          Set up hotels
+          {hotels.length ? "Open analytics" : "Set up hotels"}
           <ArrowIcon className="h-4 w-4" />
         </Link>
       </div>
+
+      <DataProvenance labels={datasetLabels} />
 
       <section
         aria-label="Revenue summary"
         className="overflow-hidden rounded-lg border border-line bg-surface"
       >
         <div className="grid grid-cols-2 gap-px bg-line lg:grid-cols-4">
-          {["Occupancy", "ADR", "RevPAR", "Forecast demand"].map((label) => (
-            <div className="bg-surface px-5 py-5" key={label}>
-              <p className="text-xs font-medium text-muted">{label}</p>
-              <p className="tabular mt-3 text-2xl font-semibold text-ink">—</p>
-              <p className="mt-1 text-xs text-muted">Awaiting booking data</p>
+          {(kpis ?? ["Occupancy", "ADR", "RevPAR", "Room revenue"].map((label) => ({
+            label,
+            value: "—",
+            hint: "Awaiting booking data",
+          }))).map((metric) => (
+            <div className="bg-surface px-5 py-5" key={metric.label}>
+              <p className="text-xs font-medium text-muted">{metric.label}</p>
+              <p className="tabular mt-3 text-2xl font-semibold text-ink">{metric.value}</p>
+              <p className="mt-1 text-xs text-muted">{metric.hint}</p>
             </div>
           ))}
         </div>
         <div className="flex flex-col gap-2 border-t border-line bg-canvas px-5 py-3 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-          <span>No synthetic or invented metrics are displayed in this workspace.</span>
-          <span>Reporting currency and timezone are set during data import.</span>
+          <span>
+            {focusHotel
+              ? `${focusHotel.name} · ${focusHotel.currency} · ${focusHotel.room_capacity} rooms`
+              : "No synthetic or invented metrics are displayed in this workspace."}
+          </span>
+          <Link className="text-primary hover:underline" href="/dashboard/analytics">
+            Realized versus booked metrics
+          </Link>
         </div>
       </section>
 
@@ -92,38 +246,50 @@ export default async function DashboardPage() {
         <section className="rounded-lg border border-line bg-surface">
           <div className="border-b border-line px-5 py-4">
             <h2 className="text-sm font-semibold text-ink">Recent activity</h2>
-            <p className="mt-1 text-xs text-muted">Auditable events will appear here.</p>
+            <p className="mt-1 text-xs text-muted">Import provenance appears on each hotel.</p>
           </div>
           <div className="px-5 py-10 text-center">
-            <p className="text-sm font-medium text-ink">No activity yet</p>
-            <p className="mx-auto mt-2 max-w-xs text-xs leading-5 text-muted">
-              Imports, forecasts, pricing recommendations, and approvals will be recorded once
-              those modules are enabled.
+            <p className="text-sm font-medium text-ink">
+              {hotels.length ? "Review import history" : "No activity yet"}
             </p>
+            <p className="mx-auto mt-2 max-w-xs text-xs leading-5 text-muted">
+              {hotels.length
+                ? "Open a hotel to see uploaded files, synthetic sample imports, duplicates skipped, and data labels."
+                : "Create a hotel, then import a validated booking CSV. Every file is recorded with its source and data label."}
+            </p>
+            <Link
+              className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+              href="/dashboard/hotels"
+            >
+              {hotels.length ? "View hotels" : "Create a hotel"}
+              <ArrowIcon className="h-3.5 w-3.5" />
+            </Link>
           </div>
         </section>
       </div>
 
       <section className="rounded-lg border border-line bg-surface">
         <div className="border-b border-line px-5 py-4">
-          <h2 className="text-sm font-semibold text-ink">Recommended next steps</h2>
+          <h2 className="text-sm font-semibold text-ink">Setup and next steps</h2>
         </div>
         <div className="grid gap-px bg-line sm:grid-cols-3">
-          {[
-            ["1", "Create your hotel", "Define the property, room count, and reporting context."],
-            ["2", "Import bookings", "Validate a CSV before committing any revenue records."],
-            ["3", "Review analytics", "Confirm occupancy, ADR, and RevPAR against your source data."],
-          ].map(([step, title, body]) => (
+          {setupSteps.map(({ step, title, body, done }) => (
             <div className="bg-surface px-5 py-5" key={step}>
-              <span className="tabular text-xs font-semibold text-primary">0{step}</span>
+              <span
+                className={`tabular inline-flex items-center gap-1.5 text-xs font-semibold ${
+                  done ? "text-primary" : "text-muted"
+                }`}
+              >
+                {done ? <CheckIcon className="h-3.5 w-3.5" /> : null}
+                {done ? "Complete" : step}
+              </span>
               <p className="mt-2 text-sm font-semibold text-ink">{title}</p>
               <p className="mt-1 text-xs leading-5 text-muted">{body}</p>
             </div>
           ))}
         </div>
         <div className="border-t border-line bg-canvas px-5 py-3 text-xs text-muted">
-          Hotel management and CSV ingestion are planned for M2 and M3. This milestone focuses on
-          secure authentication and organization onboarding.
+          {nextStep}
         </div>
       </section>
     </div>

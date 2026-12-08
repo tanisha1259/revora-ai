@@ -52,3 +52,22 @@ def test_initial_migration_renders_offline_sql():
     assert (
         "GRANT EXECUTE ON FUNCTION app.enforce_organization_owner() TO revora_app" not in rendered
     )
+
+
+def test_ml_migration_renders_model_tables_and_tenant_policies():
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.attributes["database_url"] = "postgresql+psycopg://user:password@localhost:5432/postgres"
+    config.output_buffer = io.StringIO()
+
+    command.upgrade(config, "head", sql=True)
+
+    rendered = config.output_buffer.getvalue()
+    assert "CREATE TABLE demand_model_runs" in rendered
+    assert "CREATE TABLE cancellation_model_runs" in rendered
+    assert "CREATE POLICY demand_model_runs_select" in rendered
+    assert "CREATE POLICY cancellation_model_runs_insert" in rendered
+    assert "GRANT SELECT, INSERT ON TABLE public.demand_model_runs TO revora_app" in rendered
+    assert "horizon_days BETWEEN 1 AND 90" in rendered
+    assert "model_name IN ('lightgbm', 'seasonal_naive')" in rendered
+    assert "model_name IN ('lightgbm', 'logistic_regression')" in rendered
+    assert "ENABLE ROW LEVEL SECURITY" in rendered

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from typing import Annotated
 
@@ -9,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, sqlstate_from
 from app.db.session import DatabaseNotConfiguredError, tenant_session
 from app.modules.auth.jwt import (
     AuthConfigurationError,
@@ -17,6 +18,8 @@ from app.modules.auth.jwt import (
     TokenVerificationError,
     verify_supabase_jwt,
 )
+
+logger = logging.getLogger(__name__)
 
 bearer_scheme = HTTPBearer(auto_error=False, description="Supabase access token")
 
@@ -64,6 +67,11 @@ def get_tenant_db(user: CurrentUser) -> Iterator[Session]:
             status_code=503,
         ) from exc
     except SQLAlchemyError as exc:
+        logger.error(
+            "tenant_db_failed sqlstate=%s error_type=%s",
+            sqlstate_from(exc),
+            type(exc).__name__,
+        )
         raise AppError(
             "The database is not available.",
             code="database_unavailable",

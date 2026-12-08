@@ -1,52 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import {
-  AgentIcon,
-  AnalyticsIcon,
-  ArrowIcon,
-  ForecastIcon,
-  HotelIcon,
-  PricingIcon,
-} from "@/components/icons";
+import { AgentIcon, ArrowIcon, PricingIcon } from "@/components/icons";
 
 const modules = {
-  hotels: {
-    title: "Hotels",
-    description:
-      "Define properties, room counts, room types, and the reporting context used by revenue metrics.",
-    icon: HotelIcon,
-    capabilities: [
-      "Hotel and room-type records",
-      "Room inventory and reporting timezone",
-      "Role-based access for property teams",
-    ],
-    milestone: "Planned for M2",
-  },
-  analytics: {
-    title: "Analytics",
-    description:
-      "Review realized occupancy, ADR, and RevPAR with a clear inventory denominator and data-quality checks.",
-    icon: AnalyticsIcon,
-    capabilities: [
-      "Daily revenue metrics",
-      "Realized versus future booked occupancy",
-      "Data-quality exceptions and source labels",
-    ],
-    milestone: "Planned for M4",
-  },
-  forecasting: {
-    title: "Forecasting",
-    description:
-      "Compare a trained demand model with a seasonal baseline using rolling-origin backtests.",
-    icon: ForecastIcon,
-    capabilities: [
-      "Baseline and trained forecast comparison",
-      "p10 / p50 / p90 intervals",
-      "Forecast horizon and model version",
-    ],
-    milestone: "Planned for M5",
-  },
   pricing: {
     title: "Pricing",
     description:

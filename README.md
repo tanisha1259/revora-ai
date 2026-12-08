@@ -4,7 +4,7 @@
 
 Revora AI is a multi-tenant B2B SaaS platform for hotel revenue intelligence.
 
-> Current status: **M1.1 database foundation**, **M1.2 authentication**, and **M1.3 organization onboarding** are implemented. Hotel management, data import, analytics, ML, pricing, LangGraph, and billing are not implemented. Do not start M2 without approval.
+> Current status: **M1.1 database foundation**, **M1.2 authentication**, **M1.3 organization onboarding**, **M2 hotels**, **M3 CSV ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, and **cancellation prediction** are implemented. Pricing, LangGraph, and billing are not implemented. Do not start the next milestone without approval.
 
 ## What works
 
@@ -12,7 +12,14 @@ Revora AI is a multi-tenant B2B SaaS platform for hotel revenue intelligence.
 - Protected onboarding and dashboard routes with session refresh in `proxy.ts`
 - FastAPI JWT verification (HS256 secret or asymmetric JWKS), `GET /me`, and organization APIs
 - Organization creation with a Python-generated UUID, first owner membership, and RLS-scoped identity
-- Responsive Next.js workspace shell with Overview, Hotels, Analytics, Forecasting, Pricing, and AI Insights
+- Hotel CRUD with timezone, currency, room capacity, active state, and role-based management
+- Canonical CSV preview and atomic import with file and booking deduplication, import history, and a labelled synthetic sample
+- Realized and booked occupancy, ADR, RevPAR, room revenue, cancellation rate, volume, lead time, and length of stay
+- Filterable Analytics page with daily and monthly trends plus market-segment and channel breakdowns
+- LightGBM demand forecasting with a seasonal-naive baseline, leakage-safe features, chronological backtests, recursive 7/14/30/90-day forecasts, validation-derived intervals, and realized-versus-predicted charts
+- LightGBM cancellation scoring with a logistic-regression baseline, booking-time-only features, chronological precision/recall/F1/ROC-AUC/PR-AUC/calibration, risk bands, and evidence factors for future confirmed bookings
+- Versioned model runs with stored provenance, feature schema, metrics, predictions, and joblib artifacts under a configurable directory
+- Responsive Next.js workspace shell with functional Hotels, Analytics, Forecasting, and Cancellation Risk modules
 - FastAPI backend with `GET /health`, `GET /version`, and `GET /ready`
 - SQLAlchemy 2.x + Psycopg 3 with lazy engines and request-scoped sessions
 - PostgreSQL RLS, least-privilege roles, and transaction-scoped tenant identity
@@ -63,6 +70,11 @@ npm run dev:web
 | Database readiness | http://127.0.0.1:8001/ready |
 | Current user | http://127.0.0.1:8001/me (Bearer token) |
 | Organizations | http://127.0.0.1:8001/organizations (Bearer token) |
+| Hotels | http://127.0.0.1:8001/hotels?organization_id=... (Bearer token) |
+| Booking template | http://127.0.0.1:8001/bookings/template.csv |
+| Analytics | http://127.0.0.1:8001/analytics?hotel_id=...&start_date=...&end_date=... (Bearer token) |
+| Forecast | http://127.0.0.1:8001/hotels/{id}/forecast?horizon_days=30 (Bearer token) |
+| Cancellation risk | http://127.0.0.1:8001/hotels/{id}/cancellation?risk_level=high (Bearer token) |
 | OpenAPI docs | http://127.0.0.1:8001/docs |
 
 `/health` never touches the database. `/ready` checks connectivity and returns a generic `503` when unavailable.
@@ -96,9 +108,12 @@ REVORA_DATABASE_URL=postgresql+psycopg://revora_runtime.<project-ref>:<runtime-p
 REVORA_DATABASE_LOGIN_ROLE=revora_runtime
 REVORA_DATABASE_RUNTIME_ROLE=revora_app
 REVORA_MIGRATION_DATABASE_URL=postgresql+psycopg://postgres.<project-ref>:<migration-password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+
+# Optional: directory for app-generated model artifacts (default var/model-artifacts)
+# REVORA_MODEL_ARTIFACT_DIR=var/model-artifacts
 ```
 
-Use the Supabase **Session Pooler** (`5432`), not the transaction pooler (`6543`), because tenant identity is transaction-scoped. `REVORA_DATABASE_URL` must use `revora_runtime`. `REVORA_MIGRATION_DATABASE_URL` is privileged, used only by Alembic, and must not be set on the deployed API service. Production CORS must list the exact deployed frontend origin; wildcards are rejected.
+Use the Supabase **Session Pooler** (`5432`), not the transaction pooler (`6543`), because tenant identity is transaction-scoped. `REVORA_DATABASE_URL` must use `revora_runtime`. `REVORA_MIGRATION_DATABASE_URL` is privileged, used only by Alembic, and must not be set on the deployed API service. Production CORS must list the exact deployed frontend origin; wildcards are rejected. `REVORA_MODEL_ARTIFACT_DIR` must be writable by the API process and should use persistent storage in deployment; the database stores the metadata and predictions, while the joblib file is a versioned artifact.
 
 ## Authentication setup
 
@@ -127,7 +142,14 @@ Run from `apps/api`, only with explicit approval for cloud databases:
 
 Never use `create_all()` for production migrations. Review every generated migration.
 
-The initial migration expects Supabase `auth.users` and creates the tenancy tables, `revora_app`, `revora_runtime`, RLS policies, helper functions, grants, and the last-owner guard. Set the runtime password manually afterward:
+The initial migration expects Supabase `auth.users` and creates the tenancy tables, `revora_app`, `revora_runtime`, RLS policies, helper functions, grants, and the last-owner guard. Revision `0003_hotels_bookings` adds hotels, booking imports, and bookings with forced RLS, column-level grants, and consistency policies. Revision `0004_synthetic_reset` adds the synthetic-replacement guard, and `0005_forecasting_cancellations` adds the append-only demand and cancellation model-run tables with forced RLS. Validate the chain offline before applying:
+
+```bash
+cd apps/api
+./.venv/Scripts/python.exe -m alembic upgrade head --sql > /dev/null
+```
+
+The runtime password must be set manually after the initial migration:
 
 ```sql
 ALTER ROLE revora_runtime WITH PASSWORD '<strong-password>';
@@ -146,6 +168,18 @@ Downgrade leaves cluster-level roles in place and does not touch Supabase-manage
 - Role grants use column-level privileges. The bootstrap flow generates the organization UUID in Python, inserts without `RETURNING`, creates the owner membership, then reads the organization.
 
 Known limitation: a compromised runtime credential could spoof `app.current_user_id`. Protect and rotate the credential; RLS is defense in depth, not a substitute for backend authorization.
+
+Minimal non-destructive cross-tenant spot check for the hotel tables (replace the IDs; run as a role that can `SET ROLE revora_app`, or use the temporary grant in `scripts/verify_tenant_isolation.py`):
+
+```sql
+BEGIN;
+SET LOCAL ROLE revora_app;
+SELECT set_config('app.current_user_id', '<user-a-uuid>', true);
+SELECT count(*) FROM public.hotels WHERE id = '<hotel-b-uuid>';   -- expect 0
+SELECT count(*) FROM public.bookings WHERE hotel_id = '<hotel-b-uuid>'; -- expect 0
+DELETE FROM public.bookings WHERE hotel_id = '<hotel-b-uuid>';    -- expect 0 rows
+ROLLBACK;
+```
 
 ## Verify against the development Supabase project
 
@@ -195,13 +229,21 @@ npm run lint:web && npm run typecheck:web && npm run build:web
 
 ## Verification status
 
-- M1.1 migration applied through `670f4036467f`.
+- Tenancy and hotel/booking migrations applied through `0003_hotels_bookings`; live hotel creation, synthetic import, duplicate rejection, analytics, and overview verification succeeded.
+- `0004_synthetic_reset` and `0005_forecasting_cancellations` are written and offline-validated; apply them with explicit approval before using synthetic replacement or the model-run tables.
 - Live two-user tenant-isolation verification passed against the development Supabase project.
-- Database rollback, forced RLS, role permissions, and least-privilege runtime access verified.
-- Backend: **74 passed, 10 optional integration tests skipped**.
+- Database rollback, forced RLS, role permissions, and least-privilege runtime access verified for M1.
+- Backend: **123 passed, 10 optional integration tests skipped**; Ruff check and format pass.
 - Frontend: ESLint, TypeScript check, and production build pass.
-- Remaining limitation: the two-user live check cannot exercise every synthetic analyst/viewer permutation; the opt-in local integration suite covers the full matrix. Integration tests have also not been run in this environment because no local PostgreSQL test database was configured.
+- Forecasting and cancellation metrics come from deterministic synthetic data and synthetic tests; they are evaluation evidence, not claims about live hotel accuracy.
+- Remaining limitation: the two-user live check cannot exercise every synthetic analyst/viewer permutation; the opt-in local integration suite covers the full matrix. Integration tests have also not been run in this environment because no local PostgreSQL test database was configured. The hotel/booking cross-tenant RLS spot check below has not been executed in this environment.
+
+## Data import
+
+Canonical CSV columns: `booking_id`, `booking_date`, `arrival_date`, `departure_date`, `status`, `room_quantity`, `adr`, `market_segment`, `room_type`, `channel`. Statuses are `confirmed`, `checked_in`, `checked_out`, `cancelled`, and `no_show`. Uploads are limited to 5 MB and 50,000 rows, must be UTF-8, and are rejected if columns are missing or unknown. Guest names, emails, and other PII are not collected.
+
+The hotel detail page provides the template, preview, import, import history, and an explicitly labelled synthetic sample covering roughly two years with seasonality and cancellations. The sample adapts rates and demand to the hotel currency and room capacity; INR uses plausible mid-market room rates. Importing the same file twice for a hotel returns `409`; booking IDs are unique per hotel. Replacing the synthetic sample requires typing `DELETE SYNTHETIC` and deletes only synthetic-sample imports and bookings, never uploaded rows. Inserts and deletes run in bounded batches so hosted statement timeouts are not exceeded; failures log a sanitized operation stage and SQLSTATE.
 
 ## Not implemented yet
 
-Hotels, CSV ingestion, analytics, forecasting, cancellation, pricing, LangGraph, billing, audit-log UI, ownership transfer, invitations, password reset, and MFA. Do not start M2 without approval.
+Room types, pricing policies, pricing optimization, LangGraph, billing, audit-log UI, ownership transfer, invitations, password reset, and MFA. Forecast and cancellation models are trained on realized history, not external market signals, and the LLM never invents metrics. Do not start the next milestone without approval.

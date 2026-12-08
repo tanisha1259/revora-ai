@@ -8,6 +8,7 @@ import { LogoutButton } from "@/components/app/logout-button";
 import {
   AgentIcon,
   AnalyticsIcon,
+  CancellationIcon,
   ForecastIcon,
   HotelIcon,
   LogoMark,
@@ -18,9 +19,15 @@ import {
 
 const navigation = [
   { label: "Overview", href: "/dashboard", icon: OverviewIcon, soon: false },
-  { label: "Hotels", href: "/dashboard/hotels", icon: HotelIcon, soon: true },
-  { label: "Analytics", href: "/dashboard/analytics", icon: AnalyticsIcon, soon: true },
-  { label: "Forecasting", href: "/dashboard/forecasting", icon: ForecastIcon, soon: true },
+  { label: "Hotels", href: "/dashboard/hotels", icon: HotelIcon, soon: false },
+  { label: "Analytics", href: "/dashboard/analytics", icon: AnalyticsIcon, soon: false },
+  { label: "Forecasting", href: "/dashboard/forecasting", icon: ForecastIcon, soon: false },
+  {
+    label: "Cancellation risk",
+    href: "/dashboard/cancellation",
+    icon: CancellationIcon,
+    soon: false,
+  },
   { label: "Pricing", href: "/dashboard/pricing", icon: PricingIcon, soon: true },
   { label: "AI Insights", href: "/dashboard/ai-insights", icon: AgentIcon, soon: true },
 ];

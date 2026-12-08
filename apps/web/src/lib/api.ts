@@ -29,6 +29,305 @@ export type MeResponse = {
   organizations: OrganizationSummary[];
 };
 
+export type HotelSummary = {
+  id: string;
+  organization_id: string;
+  name: string;
+  location: string;
+  timezone: string;
+  currency: string;
+  room_capacity: number;
+  is_active: boolean;
+  can_manage: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type HotelInput = {
+  organization_id: string;
+  name: string;
+  location: string;
+  timezone: string;
+  currency: string;
+  room_capacity: number;
+  is_active: boolean;
+};
+
+export type HotelUpdate = Partial<Omit<HotelInput, "organization_id">>;
+
+export type BookingRow = {
+  external_booking_id: string;
+  booking_date: string;
+  arrival_date: string;
+  departure_date: string;
+  status: string;
+  room_quantity: number;
+  adr: number;
+  currency: string;
+  market_segment: string;
+  room_type: string;
+  channel: string;
+};
+
+export type BookingPreviewError = {
+  row: number;
+  message: string;
+};
+
+export type BookingPreviewSummary = {
+  filename: string;
+  row_count: number;
+  valid_count: number;
+  duplicate_count: number;
+  invalid_count: number;
+  errors: BookingPreviewError[];
+  sample: BookingRow[];
+};
+
+export type BookingImportSummary = {
+  import_id: string;
+  filename: string;
+  source: string;
+  data_label: string;
+  row_count: number;
+  imported_count: number;
+  duplicate_count: number;
+  created_at: string;
+};
+
+export type BookingImportHistoryItem = {
+  id: string;
+  filename: string;
+  source: string;
+  data_label: string;
+  row_count: number;
+  imported_count: number;
+  duplicate_count: number;
+  created_at: string;
+};
+
+export type SyntheticReplaceSummary = {
+  deleted_bookings: number;
+  deleted_imports: number;
+  import_summary: BookingImportSummary;
+};
+
+export type MetricSet = {
+  occupancy: number;
+  adr: number;
+  revpar: number;
+  room_revenue: number;
+  room_nights: number;
+  available_room_nights: number;
+};
+
+export type AnalyticsKpis = {
+  realized: MetricSet;
+  booked: MetricSet;
+  booking_volume: number;
+  cancelled_bookings: number;
+  no_show_bookings: number;
+  cancellation_rate: number;
+  no_show_rate: number;
+  average_lead_time_days: number;
+  average_length_of_stay_nights: number;
+};
+
+export type TrendPoint = {
+  date: string;
+  realized_room_nights: number;
+  booked_room_nights: number;
+  realized_revenue: number;
+  booked_revenue: number;
+  realized_occupancy: number;
+  booked_occupancy: number;
+  realized_adr: number;
+  booked_adr: number;
+  realized_revpar: number;
+  booked_revpar: number;
+};
+
+export type MonthlyPoint = {
+  month: string;
+  realized_room_nights: number;
+  booked_room_nights: number;
+  realized_revenue: number;
+  booked_revenue: number;
+  realized_occupancy: number;
+  booked_occupancy: number;
+  realized_adr: number;
+  booked_adr: number;
+  realized_revpar: number;
+  booked_revpar: number;
+};
+
+export type BreakdownRow = {
+  key: string;
+  booking_count: number;
+  room_nights: number;
+  room_revenue: number;
+  adr: number;
+};
+
+export type AnalyticsResponse = {
+  hotel: {
+    id: string;
+    name: string;
+    timezone: string;
+    room_capacity: number;
+    location: string;
+  };
+  start_date: string;
+  end_date: string;
+  days: number;
+  currency: string;
+  data_labels: string[];
+  kpis: AnalyticsKpis;
+  daily: TrendPoint[];
+  monthly: MonthlyPoint[];
+  market_segments: BreakdownRow[];
+  channels: BreakdownRow[];
+  assumptions: string[];
+};
+
+export type ErrorMetrics = {
+  mae: number;
+  rmse: number;
+  wape: number;
+};
+
+export type ForecastMetrics = {
+  validation: Record<string, ErrorMetrics>;
+  test: Record<string, ErrorMetrics>;
+  selected_model: string;
+  selected_reason: string;
+  uncertainty_half_width: number;
+};
+
+export type ForecastModelSummary = {
+  id: string;
+  version: number;
+  model_name: string;
+  horizon_days: number;
+  training_cutoff: string;
+  trained_at: string;
+  feature_schema: Record<string, unknown>;
+  metrics: ForecastMetrics;
+  data_labels: string[];
+  is_stale: boolean;
+  stale_reason: string | null;
+};
+
+export type ForecastHistoryPoint = {
+  date: string;
+  room_nights: number;
+  occupancy: number;
+};
+
+export type ForecastPoint = {
+  date: string;
+  predicted_room_nights: number;
+  lower_bound: number;
+  upper_bound: number;
+  baseline_room_nights: number;
+  predicted_occupancy: number;
+  capacity_limited: boolean;
+};
+
+export type ForecastResponse = {
+  hotel: {
+    id: string;
+    name: string;
+    timezone: string;
+    room_capacity: number;
+    currency: string;
+    location: string;
+  };
+  model: ForecastModelSummary | null;
+  history: ForecastHistoryPoint[];
+  forecast: ForecastPoint[];
+  assumptions: string[];
+};
+
+export type ClassificationMetrics = {
+  precision: number;
+  recall: number;
+  f1: number;
+  roc_auc: number | null;
+  pr_auc: number | null;
+  brier: number;
+  log_loss: number;
+};
+
+export type CancellationMetrics = {
+  validation: Record<string, ClassificationMetrics>;
+  test: Record<string, ClassificationMetrics>;
+  selected_model: string;
+  selected_reason: string;
+  threshold: number;
+  positive_rate: number;
+  sample_counts: Record<string, number>;
+};
+
+export type CancellationModelSummary = {
+  id: string;
+  version: number;
+  model_name: string;
+  training_cutoff: string;
+  trained_at: string;
+  feature_schema: Record<string, unknown>;
+  metrics: CancellationMetrics;
+  data_labels: string[];
+  is_stale: boolean;
+  stale_reason: string | null;
+};
+
+export type FeatureFactor = {
+  feature: string;
+  direction: string;
+  contribution: number;
+};
+
+export type RiskBooking = {
+  booking_id: string;
+  arrival_date: string;
+  departure_date: string;
+  stay_nights: number;
+  lead_time_days: number;
+  room_quantity: number;
+  adr: number;
+  market_segment: string;
+  channel: string;
+  room_type: string;
+  probability: number;
+  risk_level: string;
+  factors: FeatureFactor[];
+};
+
+export type RiskDistribution = {
+  high: number;
+  medium: number;
+  low: number;
+  total: number;
+  average_probability: number;
+};
+
+export type CancellationResponse = {
+  hotel: {
+    id: string;
+    name: string;
+    timezone: string;
+    room_capacity: number;
+    currency: string;
+    location: string;
+  };
+  model: CancellationModelSummary | null;
+  distribution: RiskDistribution;
+  bookings: RiskBooking[];
+  risk_bands: Record<string, number>;
+  assumptions: string[];
+};
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -63,7 +362,7 @@ async function apiFetch<T>(
     cache: "no-store",
     headers: {
       Authorization: `Bearer ${accessToken}`,
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(typeof init.body === "string" ? { "Content-Type": "application/json" } : {}),
       ...init.headers,
     },
   });
@@ -98,4 +397,199 @@ export function createOrganization(
     method: "POST",
     body: JSON.stringify({ name }),
   });
+}
+
+export function listHotels(
+  accessToken: string,
+  organizationId: string,
+  includeInactive = true,
+): Promise<HotelSummary[]> {
+  const query = new URLSearchParams({
+    organization_id: organizationId,
+    include_inactive: String(includeInactive),
+  });
+  return apiFetch<HotelSummary[]>(`/hotels?${query}`, accessToken);
+}
+
+export function getHotel(
+  accessToken: string,
+  hotelId: string,
+): Promise<HotelSummary> {
+  return apiFetch<HotelSummary>(`/hotels/${hotelId}`, accessToken);
+}
+
+export function createHotel(
+  accessToken: string,
+  input: HotelInput,
+): Promise<HotelSummary> {
+  return apiFetch<HotelSummary>("/hotels", accessToken, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateHotel(
+  accessToken: string,
+  hotelId: string,
+  input: HotelUpdate,
+): Promise<HotelSummary> {
+  return apiFetch<HotelSummary>(`/hotels/${hotelId}`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function previewBookings(
+  accessToken: string,
+  hotelId: string,
+  file: File,
+): Promise<BookingPreviewSummary> {
+  const body = new FormData();
+  body.append("file", file);
+  return apiFetch<BookingPreviewSummary>(
+    `/hotels/${hotelId}/bookings/preview`,
+    accessToken,
+    { method: "POST", body },
+  );
+}
+
+export function importBookings(
+  accessToken: string,
+  hotelId: string,
+  file: File,
+): Promise<BookingImportSummary> {
+  const body = new FormData();
+  body.append("file", file);
+  return apiFetch<BookingImportSummary>(
+    `/hotels/${hotelId}/bookings/import`,
+    accessToken,
+    { method: "POST", body },
+  );
+}
+
+export async function downloadSyntheticSample(
+  accessToken: string,
+  hotelId: string,
+): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}/hotels/${hotelId}/bookings/sample.csv`, {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    throw new ApiError("The synthetic sample could not be downloaded.", "download_failed", response.status);
+  }
+  return response.blob();
+}
+
+export function importSyntheticSample(
+  accessToken: string,
+  hotelId: string,
+): Promise<BookingImportSummary> {
+  return apiFetch<BookingImportSummary>(
+    `/hotels/${hotelId}/bookings/sample`,
+    accessToken,
+    { method: "POST" },
+  );
+}
+
+export function replaceSyntheticSample(
+  accessToken: string,
+  hotelId: string,
+  confirm: string,
+): Promise<SyntheticReplaceSummary> {
+  return apiFetch<SyntheticReplaceSummary>(
+    `/hotels/${hotelId}/bookings/synthetic/replace`,
+    accessToken,
+    { method: "POST", body: JSON.stringify({ confirm }) },
+  );
+}
+
+export function listBookingImports(
+  accessToken: string,
+  hotelId: string,
+): Promise<BookingImportHistoryItem[]> {
+  return apiFetch<BookingImportHistoryItem[]>(
+    `/hotels/${hotelId}/bookings/imports`,
+    accessToken,
+  );
+}
+
+export function listBookings(
+  accessToken: string,
+  hotelId: string,
+  limit = 15,
+  offset = 0,
+): Promise<BookingRow[]> {
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  return apiFetch<BookingRow[]>(
+    `/hotels/${hotelId}/bookings?${query}`,
+    accessToken,
+  );
+}
+
+export function fetchAnalytics(
+  accessToken: string,
+  hotelId: string,
+  startDate: string,
+  endDate: string,
+): Promise<AnalyticsResponse> {
+  const query = new URLSearchParams({
+    hotel_id: hotelId,
+    start_date: startDate,
+    end_date: endDate,
+  });
+  return apiFetch<AnalyticsResponse>(`/analytics?${query}`, accessToken);
+}
+
+export function trainForecast(
+  accessToken: string,
+  hotelId: string,
+): Promise<ForecastModelSummary> {
+  return apiFetch<ForecastModelSummary>(
+    `/hotels/${hotelId}/forecast/train`,
+    accessToken,
+    { method: "POST" },
+  );
+}
+
+export function fetchForecast(
+  accessToken: string,
+  hotelId: string,
+  horizonDays: number,
+): Promise<ForecastResponse> {
+  const query = new URLSearchParams({ horizon_days: String(horizonDays) });
+  return apiFetch<ForecastResponse>(
+    `/hotels/${hotelId}/forecast?${query}`,
+    accessToken,
+  );
+}
+
+export function trainCancellationModel(
+  accessToken: string,
+  hotelId: string,
+): Promise<CancellationModelSummary> {
+  return apiFetch<CancellationModelSummary>(
+    `/hotels/${hotelId}/cancellation/train`,
+    accessToken,
+    { method: "POST" },
+  );
+}
+
+export function fetchCancellationRisk(
+  accessToken: string,
+  hotelId: string,
+  riskLevel?: "high" | "medium" | "low",
+  limit = 50,
+): Promise<CancellationResponse> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (riskLevel) {
+    query.set("risk_level", riskLevel);
+  }
+  return apiFetch<CancellationResponse>(
+    `/hotels/${hotelId}/cancellation?${query}`,
+    accessToken,
+  );
 }

@@ -4,5 +4,11 @@ python-dotenv==1.2.4
 SQLAlchemy==2.1.10
 alembic==1.20.1
 psycopg[binary]==3.3.9
+python-multipart==0.0.20
 PyJWT[crypto]==2.15.1
 uvicorn[standard]==0.55.0
+lightgbm==4.6.0
+numpy==2.3.3
+pandas==2.3.3
+scikit-learn==1.7.2
+joblib==1.5.2
