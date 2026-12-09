@@ -19,6 +19,9 @@ VALIDATION_DAYS = 60
 TEST_DAYS = 60
 HORIZON_DAYS = 90
 RANDOM_STATE = 42
+EVALUATION_VERSION = "validation-selected+recursive-backtest-v1"
+RECURSIVE_BACKTEST_HORIZON = 14
+RECURSIVE_BACKTEST_FOLDS = 3
 
 FEATURE_COLUMNS = [
     "dow",
@@ -167,6 +170,26 @@ def seasonal_naive(history: list[float]) -> float:
     return history[-7] if len(history) >= 7 else (history[-1] if history else 0.0)
 
 
+def select_model(
+    validation_metrics: dict[str, dict[str, float]],
+    _test_metrics: dict[str, dict[str, float]],
+) -> tuple[str, str]:
+    """Choose using validation WAPE only; test metrics are intentionally ignored."""
+
+    selected_model = "lightgbm"
+    selected_reason = (
+        "LightGBM matched or improved on the seasonal naive validation WAPE; "
+        "the test window did not select the model."
+    )
+    if validation_metrics["seasonal_naive"]["wape"] < validation_metrics["lightgbm"]["wape"]:
+        selected_model = "seasonal_naive"
+        selected_reason = (
+            "Seasonal naive had lower validation WAPE; the baseline is used for forecasts. "
+            "The test window did not select the model."
+        )
+    return selected_model, selected_reason
+
+
 def _fit_lightgbm(train: pd.DataFrame, validation: pd.DataFrame) -> lgb.LGBMRegressor:
     model = lgb.LGBMRegressor(
         objective="regression",
@@ -228,6 +251,112 @@ def recursive_forecast(
     return points
 
 
+def rolling_origin_recursive_backtest(
+    series: list[tuple[date, float]],
+    model: object | None,
+    capacity: int,
+    as_of: date,
+    *,
+    horizon_days: int = RECURSIVE_BACKTEST_HORIZON,
+    max_folds: int = RECURSIVE_BACKTEST_FOLDS,
+    half_width: float = 0.0,
+) -> dict[str, object]:
+    """Score bounded multi-step recursive forecasts at several earlier origins.
+
+    This is deliberately small: it checks whether feeding predictions back as
+    lags behaves sensibly. It is not a substitute for a long, rolling model
+    selection study and it never selects the model.
+    """
+
+    method = "rolling-origin recursive backtest"
+    if len(series) < 28 + horizon_days + 1:
+        return {
+            "available": False,
+            "reason": "Not enough history for a recursive backtest.",
+            "method": method,
+            "horizon_days": horizon_days,
+            "origin_count": 0,
+        }
+
+    by_date = {day: value for day, value in series}
+    first_origin = series[0][0] + timedelta(days=28)
+    origins: list[date] = []
+    for index in range(max_folds):
+        origin = as_of - timedelta(days=horizon_days * (index + 1))
+        if origin < first_origin:
+            break
+        origins.append(origin)
+    if not origins:
+        return {
+            "available": False,
+            "reason": "The available history does not leave room for a recursive origin.",
+            "method": method,
+            "horizon_days": horizon_days,
+            "origin_count": 0,
+        }
+
+    folds: list[dict[str, object]] = []
+    for origin in sorted(origins):
+        history = [value for day, value in series if day < origin]
+        actual_values = [by_date.get(origin + timedelta(days=step)) for step in range(horizon_days)]
+        if any(value is None for value in actual_values):
+            continue
+        actual = np.asarray(actual_values, dtype=float)
+        model_points = recursive_forecast(
+            model, history, capacity, origin, horizon_days, half_width
+        )
+        baseline_points = recursive_forecast(
+            None, history, capacity, origin, horizon_days, half_width
+        )
+        folds.append(
+            {
+                "origin": origin.isoformat(),
+                "lightgbm": error_metrics(
+                    actual,
+                    np.asarray(
+                        [point["predicted_room_nights"] for point in model_points],
+                        dtype=float,
+                    ),
+                ),
+                "seasonal_naive": error_metrics(
+                    actual,
+                    np.asarray(
+                        [point["baseline_room_nights"] for point in baseline_points],
+                        dtype=float,
+                    ),
+                ),
+            }
+        )
+
+    if not folds:
+        return {
+            "available": False,
+            "reason": "No recursive origin had complete actual outcomes.",
+            "method": method,
+            "horizon_days": horizon_days,
+            "origin_count": 0,
+        }
+
+    def averaged(key: str) -> dict[str, float]:
+        return {
+            metric: round(
+                float(np.mean([fold[key][metric] for fold in folds])),  # type: ignore[index]
+                4,
+            )
+            for metric in ("mae", "rmse", "wape")
+        }
+
+    return {
+        "available": True,
+        "method": method,
+        "horizon_days": horizon_days,
+        "origin_count": len(folds),
+        "folds": folds,
+        "lightgbm": averaged("lightgbm"),
+        "seasonal_naive": averaged("seasonal_naive"),
+    }
+
+
 def train_demand_model(
     series: list[tuple[date, float]], capacity: int, as_of: date
 ) -> TrainingResult:
@@ -254,15 +383,21 @@ def train_demand_model(
         "seasonal_naive": error_metrics(test["target"].to_numpy(), test_baseline),
     }
 
-    selected_model = "lightgbm"
-    selected_reason = "LightGBM matched or improved on the seasonal naive test WAPE."
-    if test_metrics["seasonal_naive"]["wape"] < test_metrics["lightgbm"]["wape"]:
-        selected_model = "seasonal_naive"
-        selected_reason = "Seasonal naive had lower test WAPE; the baseline is used for forecasts."
+    # Selection uses validation WAPE only. The held-out test window is reported
+    # once for transparency and never influences which model is used.
+    selected_model, selected_reason = select_model(validation_metrics, test_metrics)
 
     residual_source = validation_model if selected_model == "lightgbm" else validation_baseline
     residuals = np.abs(validation["target"].to_numpy() - residual_source)
     half_width = float(np.quantile(residuals, 0.9)) if len(residuals) else 0.0
+
+    recursive_backtest = rolling_origin_recursive_backtest(
+        series,
+        model,
+        capacity,
+        as_of,
+        half_width=half_width,
+    )
 
     history_values = [value for _, value in series]
     forecast_model = model if selected_model == "lightgbm" else None
@@ -287,6 +422,9 @@ def train_demand_model(
             "selected_model": selected_model,
             "selected_reason": selected_reason,
             "uncertainty_half_width": round(half_width, 4),
+            "evaluation_version": EVALUATION_VERSION,
+            "selection_split": "validation",
+            "recursive_backtest": recursive_backtest,
         },
         feature_schema={
             "features": FEATURE_COLUMNS,

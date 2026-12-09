@@ -26,6 +26,8 @@ class CancellationMetrics(BaseModel):
     threshold: float
     positive_rate: float
     sample_counts: dict[str, int]
+    evaluation_version: str | None = None
+    selection_split: str | None = None
 
 
 class CancellationModelSummary(BaseModel):
@@ -78,3 +80,9 @@ class CancellationResponse(BaseModel):
     bookings: list[RiskBooking] = Field(default_factory=list)
     risk_bands: dict[str, float] = Field(default_factory=dict)
     assumptions: list[str] = Field(default_factory=list)
+    total_matching: int = 0
+    limit: int = 50
+    offset: int = 0
+    scored_total: int = 0
+    scoring_limit: int = 500
+    scoring_scope: str = ""

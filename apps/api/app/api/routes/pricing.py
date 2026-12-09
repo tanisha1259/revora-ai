@@ -1,0 +1,62 @@
+"""Constrained pricing API routes."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Query, status
+
+from app.api.deps import CurrentUser, TenantDb
+from app.modules.hotels import service as hotel_service
+from app.modules.ml.lifecycle import hotel_today
+from app.modules.pricing import service
+from app.modules.pricing.schemas import (
+    PricingConfigResponse,
+    PricingConfigUpdate,
+    PricingGenerateRequest,
+    PricingResponse,
+)
+
+router = APIRouter(prefix="/hotels/{hotel_id}/pricing", tags=["pricing"])
+
+
+@router.get("", response_model=PricingResponse, summary="Pricing configuration and latest run")
+def get_pricing(
+    hotel_id: uuid.UUID,
+    user: CurrentUser,
+    session: TenantDb,
+    horizon_days: int = Query(default=30, ge=7, le=90),
+) -> PricingResponse:
+    hotel = hotel_service.get_hotel(session, hotel_id)
+    return service.recommendation(session, hotel, user.id, horizon_days)
+
+
+@router.put("/config", response_model=PricingConfigResponse, summary="Save pricing constraints")
+def update_config(
+    hotel_id: uuid.UUID,
+    payload: PricingConfigUpdate,
+    user: CurrentUser,
+    session: TenantDb,
+) -> PricingConfigResponse:
+    hotel = hotel_service.get_hotel(session, hotel_id)
+    result = service.update_config(session, hotel, user.id, payload)
+    session.commit()
+    return result
+
+
+@router.post(
+    "/recommendations",
+    response_model=PricingResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Generate a constrained pricing recommendation run",
+)
+def generate_pricing(
+    hotel_id: uuid.UUID,
+    payload: PricingGenerateRequest,
+    user: CurrentUser,
+    session: TenantDb,
+) -> PricingResponse:
+    hotel = hotel_service.get_hotel(session, hotel_id)
+    result = service.generate(session, hotel, user.id, hotel_today(hotel.timezone), payload)
+    session.commit()
+    return result

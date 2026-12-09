@@ -71,3 +71,26 @@ def test_ml_migration_renders_model_tables_and_tenant_policies():
     assert "model_name IN ('lightgbm', 'seasonal_naive')" in rendered
     assert "model_name IN ('lightgbm', 'logistic_regression')" in rendered
     assert "ENABLE ROW LEVEL SECURITY" in rendered
+
+
+def test_pricing_migration_renders_tables_policies_and_constraints():
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.attributes["database_url"] = "postgresql+psycopg://user:password@localhost:5432/postgres"
+    config.output_buffer = io.StringIO()
+
+    command.upgrade(config, "head", sql=True)
+
+    rendered = config.output_buffer.getvalue()
+    assert "CREATE TABLE pricing_configs" in rendered
+    assert "CREATE TABLE pricing_recommendation_runs" in rendered
+    assert "CREATE POLICY pricing_configs_select" in rendered
+    assert "CREATE POLICY pricing_configs_update" in rendered
+    assert "CREATE POLICY pricing_runs_insert" in rendered
+    assert "GRANT SELECT, INSERT, UPDATE ON TABLE public.pricing_configs TO revora_app" in rendered
+    assert (
+        "GRANT SELECT, INSERT ON TABLE public.pricing_recommendation_runs TO revora_app" in rendered
+    )
+    assert "horizon_days IN (7, 14, 30, 90)" in rendered
+    assert "strategy IN ('conservative', 'balanced', 'aggressive')" in rendered
+    assert "CREATE TRIGGER pricing_configs_set_updated_at" in rendered
+    assert "FORCE ROW LEVEL SECURITY" in rendered

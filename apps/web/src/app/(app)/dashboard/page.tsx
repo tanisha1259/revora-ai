@@ -6,10 +6,12 @@ import { ArrowIcon, CheckIcon } from "@/components/icons";
 import {
   ApiError,
   fetchAnalytics,
+  fetchPricing,
   listBookingImports,
   listHotels,
   type AnalyticsResponse,
   type BookingImportHistoryItem,
+  type PricingResponse,
 } from "@/lib/api";
 import { getMe, requireAuth } from "@/lib/auth";
 import {
@@ -36,11 +38,12 @@ export default async function DashboardPage() {
 
   let analytics: AnalyticsResponse | null = null;
   let imports: BookingImportHistoryItem[] = [];
+  let pricing: PricingResponse | null = null;
   if (focusHotel) {
     const end = new Date();
     const start = new Date(end);
     start.setUTCDate(start.getUTCDate() - 29);
-    const [analyticsResult, importsResult] = await Promise.allSettled([
+    const [analyticsResult, importsResult, pricingResult] = await Promise.allSettled([
       fetchAnalytics(
         accessToken,
         focusHotel.id,
@@ -48,6 +51,7 @@ export default async function DashboardPage() {
         end.toISOString().slice(0, 10),
       ),
       listBookingImports(accessToken, focusHotel.id),
+      fetchPricing(accessToken, focusHotel.id, 30),
     ]);
     if (analyticsResult.status === "fulfilled") {
       analytics = analyticsResult.value;
@@ -58,6 +62,11 @@ export default async function DashboardPage() {
       imports = importsResult.value;
     } else if (!(importsResult.reason instanceof ApiError)) {
       throw importsResult.reason;
+    }
+    if (pricingResult.status === "fulfilled") {
+      pricing = pricingResult.value;
+    } else if (!(pricingResult.reason instanceof ApiError)) {
+      throw pricingResult.reason;
     }
   }
 
@@ -128,6 +137,15 @@ export default async function DashboardPage() {
       hasStayNights ? "Ready to train" : "Awaiting outcomes",
       hasStayNights,
     ],
+    [
+      "Pricing recommendations",
+      pricing?.run
+        ? `Run v${pricing.run.version} ready`
+        : hasStayNights
+          ? "Train a forecast first"
+          : "Awaiting history",
+      Boolean(pricing?.run),
+    ],
   ] as const;
 
   const setupSteps = [
@@ -164,7 +182,9 @@ export default async function DashboardPage() {
       ? "Next: import a validated CSV or the labelled synthetic sample."
       : !hasStayNights
         ? "Next: widen the date range or import stay nights that have already occurred."
-        : "Next: train the demand and cancellation models, then review their chronological metrics.";
+        : pricing?.run
+          ? "Next: review the pricing simulation, compare strategies, and treat every recommendation as advisory."
+          : "Next: train the demand and cancellation models, then generate a constrained pricing plan.";
 
   return (
     <div className="space-y-8">

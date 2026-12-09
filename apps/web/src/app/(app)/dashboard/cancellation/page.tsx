@@ -25,8 +25,9 @@ export const instant = false;
 const inputClass =
   "mt-1.5 w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink shadow-sm transition focus:border-primary focus:ring-2 focus:ring-primary/15 focus:outline-none";
 const RISKS = ["high", "medium", "low"] as const;
+const PAGE_SIZE = 20;
 
-type SearchParams = { hotel?: string; risk?: string };
+type SearchParams = { hotel?: string; risk?: string; page?: string };
 
 export default async function CancellationPage({
   searchParams,
@@ -70,11 +71,14 @@ export default async function CancellationPage({
   const risk = RISKS.includes(query.risk as (typeof RISKS)[number])
     ? (query.risk as "high" | "medium" | "low")
     : undefined;
+  const requestedPage = Number.parseInt(query.page ?? "1", 10);
+  const currentPage = Number.isFinite(requestedPage) ? Math.max(1, requestedPage) : 1;
+  const offset = (currentPage - 1) * PAGE_SIZE;
 
   let data: CancellationResponse | null = null;
   let loadError: string | null = null;
   try {
-    data = await fetchCancellationRisk(accessToken, selectedHotel.id, risk, 50);
+    data = await fetchCancellationRisk(accessToken, selectedHotel.id, risk, PAGE_SIZE, offset);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       redirect("/login");
@@ -180,6 +184,29 @@ function RiskContent({
     { key: "low", label: "Low", count: data.distribution.low, color: "bg-primary" },
   ];
   const total = Math.max(1, data.distribution.total);
+  const totalPages = Math.max(1, Math.ceil(data.total_matching / (data.limit || PAGE_SIZE)));
+  const currentPage = Math.floor(data.offset / (data.limit || PAGE_SIZE)) + 1;
+  const selectedTest = model.metrics.test[model.metrics.selected_model];
+  const baseRateBrier = model.metrics.positive_rate * (1 - model.metrics.positive_rate);
+  const weakDiscrimination =
+    selectedTest?.roc_auc !== null &&
+    selectedTest?.roc_auc !== undefined &&
+    selectedTest.roc_auc < 0.65;
+  const weakCalibration =
+    typeof selectedTest?.brier === "number" &&
+    baseRateBrier > 0 &&
+    selectedTest.brier >= baseRateBrier;
+
+  function pageHref(target: number) {
+    const params = new URLSearchParams({
+      hotel: data.hotel.id,
+      page: String(target),
+    });
+    if (risk) {
+      params.set("risk", risk);
+    }
+    return `/dashboard/cancellation?${params}`;
+  }
 
   return (
     <>
@@ -331,14 +358,73 @@ function RiskContent({
             </table>
           </div>
         )}
+        <div className="flex flex-col gap-2 border-t border-line bg-canvas px-5 py-3 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
+          <span>
+            {data.scoring_scope} Scored {formatNumber(data.scored_total)} of at most{" "}
+            {formatNumber(data.scoring_limit)} bookings at training time.
+          </span>
+          {data.total_matching > 0 ? (
+            <span>
+              Showing {formatNumber(data.offset + 1)}–
+              {formatNumber(
+                Math.min(data.offset + data.bookings.length, data.total_matching),
+              )}{" "}
+              of {formatNumber(data.total_matching)} matching
+            </span>
+          ) : null}
+        </div>
+        {totalPages > 1 ? (
+          <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas px-5 py-3 text-xs">
+            <Link
+              className={`inline-flex items-center gap-1.5 font-medium ${
+                currentPage <= 1
+                  ? "pointer-events-none text-muted/50"
+                  : "text-primary hover:underline"
+              }`}
+              href={pageHref(currentPage - 1)}
+            >
+              <ArrowIcon className="h-3.5 w-3.5 rotate-180" />
+              Previous
+            </Link>
+            <span className="text-muted">
+              Page {formatNumber(currentPage)} of {formatNumber(totalPages)}
+            </span>
+            <Link
+              className={`inline-flex items-center gap-1.5 font-medium ${
+                currentPage >= totalPages
+                  ? "pointer-events-none text-muted/50"
+                  : "text-primary hover:underline"
+              }`}
+              href={pageHref(currentPage + 1)}
+            >
+              Next
+              <ArrowIcon className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        ) : null}
       </section>
 
       <section className="overflow-hidden rounded-lg border border-line bg-surface">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold text-ink">Chronological evaluation</h2>
           <p className="mt-1 text-xs text-muted">
-            Validation and held-out test metrics at the validation-selected threshold.
+            Validation and held-out test metrics at the validation-selected threshold. Model
+            selection uses validation PR-AUC only; test metrics are reported for transparency.
           </p>
+          {weakDiscrimination ? (
+            <p className="mt-3 rounded border border-amber-200 bg-warning-soft px-3 py-2 text-xs text-warning">
+              Weak discrimination: test ROC-AUC is {formatNumber(selectedTest?.roc_auc ?? 0, 2)}.
+              Treat these probabilities as relative risk indicators, not precise cancellation
+              likelihoods.
+            </p>
+          ) : null}
+          {weakCalibration ? (
+            <p className="mt-2 rounded border border-amber-200 bg-warning-soft px-3 py-2 text-xs text-warning">
+              Weak calibration: test Brier score does not beat the base-rate reference{" "}
+              {formatNumber(baseRateBrier, 3)}. Probabilities may be systematically over- or
+              under-stated.
+            </p>
+          ) : null}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
@@ -390,6 +476,11 @@ function RiskContent({
               )}
             </tbody>
           </table>
+        </div>
+        <div className="border-t border-line bg-canvas px-5 py-3 text-xs text-muted">
+          {model.metrics.evaluation_version
+            ? `Evaluation method: ${model.metrics.evaluation_version}. Test metrics never selected the model.`
+            : "Legacy run: the evaluation method version was not stored. Retrain to record validation-only selection."}
         </div>
       </section>
 

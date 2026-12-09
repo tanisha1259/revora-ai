@@ -1,21 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { AgentIcon, ArrowIcon, PricingIcon } from "@/components/icons";
+import { AgentIcon, ArrowIcon } from "@/components/icons";
 
 const modules = {
-  pricing: {
-    title: "Pricing",
-    description:
-      "Evaluate constrained rate recommendations with explicit elasticity assumptions and full evidence.",
-    icon: PricingIcon,
-    capabilities: [
-      "Rate floors, ceilings, and change limits",
-      "What-if pricing simulations",
-      "Recommendation evidence and approval",
-    ],
-    milestone: "Planned for M7",
-  },
   "ai-insights": {
     title: "AI Insights",
     description:

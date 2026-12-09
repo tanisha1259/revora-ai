@@ -202,6 +202,9 @@ export type ForecastMetrics = {
   selected_model: string;
   selected_reason: string;
   uncertainty_half_width: number;
+  evaluation_version?: string | null;
+  selection_split?: string | null;
+  recursive_backtest?: Record<string, unknown> | null;
 };
 
 export type ForecastModelSummary = {
@@ -267,6 +270,8 @@ export type CancellationMetrics = {
   threshold: number;
   positive_rate: number;
   sample_counts: Record<string, number>;
+  evaluation_version?: string | null;
+  selection_split?: string | null;
 };
 
 export type CancellationModelSummary = {
@@ -326,6 +331,115 @@ export type CancellationResponse = {
   bookings: RiskBooking[];
   risk_bands: Record<string, number>;
   assumptions: string[];
+  total_matching: number;
+  limit: number;
+  offset: number;
+  scored_total: number;
+  scoring_limit: number;
+  scoring_scope: string;
+};
+
+export type PricingConstraints = {
+  min_rate: number;
+  max_rate: number;
+  max_change_pct: number;
+  elasticity: number;
+  rounding: "none" | "0.5" | "1" | "5" | "10";
+  strategy: "conservative" | "balanced" | "aggressive";
+};
+
+export type PricingConfigResponse = {
+  constraints: PricingConstraints;
+  persisted: boolean;
+  can_manage: boolean;
+  updated_at: string | null;
+};
+
+export type PricingModelInfo = {
+  forecast_run_id: string;
+  forecast_version: number;
+  forecast_model_name: string;
+  forecast_training_cutoff: string;
+  forecast_is_stale: boolean;
+  forecast_stale_reason: string | null;
+  cancellation_run_id: string | null;
+  cancellation_version: number | null;
+  cancellation_model_name: string | null;
+  cancellation_training_cutoff: string | null;
+  cancellation_is_stale: boolean | null;
+  cancellation_reliable: boolean;
+  cancellation_reliability_reason: string | null;
+  cancellation_roc_auc: number | null;
+  cancellation_brier_skill: number | null;
+};
+
+export type PricingRecommendation = {
+  date: string;
+  reference_rate: number;
+  recommended_rate: number;
+  change_pct: number;
+  demand_basis: string;
+  demand_multiplier: number;
+  forecast_room_nights: number;
+  existing_rooms: number;
+  expected_incremental_rooms: number;
+  expected_occupancy: number;
+  baseline_revenue: number;
+  recommended_revenue: number;
+  revenue_change: number;
+  capacity_limited: boolean;
+  explanation: string;
+};
+
+export type PricingSensitivityPoint = {
+  elasticity: number;
+  baseline_revenue: number;
+  recommended_revenue: number;
+  revenue_change: number;
+};
+
+export type PricingSummary = {
+  horizon_days: number;
+  strategy: string;
+  reference_rate: number;
+  average_reference_rate: number;
+  average_recommended_rate: number;
+  baseline_revenue: number;
+  recommended_revenue: number;
+  revenue_change: number;
+  revenue_change_pct: number;
+  days_priced: number;
+  capacity_limited_days: number;
+  held_days: number;
+};
+
+export type PricingRunSummary = {
+  id: string;
+  version: number;
+  horizon_days: number;
+  strategy: string;
+  as_of: string;
+  created_at: string;
+};
+
+export type PricingResponse = {
+  hotel: {
+    id: string;
+    name: string;
+    timezone: string;
+    room_capacity: number;
+    currency: string;
+    location: string;
+  };
+  config: PricingConfigResponse;
+  model: PricingModelInfo | null;
+  run: PricingRunSummary | null;
+  summary: PricingSummary | null;
+  recommendations: PricingRecommendation[];
+  sensitivity: PricingSensitivityPoint[];
+  assumptions: string[];
+  warnings: string[];
+  data_labels: string[];
 };
 
 export class ApiError extends Error {
@@ -582,14 +696,46 @@ export function fetchCancellationRisk(
   accessToken: string,
   hotelId: string,
   riskLevel?: "high" | "medium" | "low",
-  limit = 50,
+  limit = 20,
+  offset = 0,
 ): Promise<CancellationResponse> {
-  const query = new URLSearchParams({ limit: String(limit) });
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
   if (riskLevel) {
     query.set("risk_level", riskLevel);
   }
   return apiFetch<CancellationResponse>(
     `/hotels/${hotelId}/cancellation?${query}`,
     accessToken,
+  );
+}
+
+export function fetchPricing(
+  accessToken: string,
+  hotelId: string,
+  horizonDays: number,
+): Promise<PricingResponse> {
+  const query = new URLSearchParams({ horizon_days: String(horizonDays) });
+  return apiFetch<PricingResponse>(
+    `/hotels/${hotelId}/pricing?${query}`,
+    accessToken,
+  );
+}
+
+export function generatePricing(
+  accessToken: string,
+  hotelId: string,
+  horizonDays: number,
+  constraints: PricingConstraints,
+): Promise<PricingResponse> {
+  return apiFetch<PricingResponse>(
+    `/hotels/${hotelId}/pricing/recommendations`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({ horizon_days: horizonDays, constraints }),
+    },
   );
 }

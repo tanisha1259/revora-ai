@@ -15,6 +15,8 @@ from app.modules.forecasting.features import (
     chronological_split,
     daily_realized_series,
     recursive_forecast,
+    rolling_origin_recursive_backtest,
+    select_model,
     train_demand_model,
     training_frame,
 )
@@ -140,3 +142,32 @@ def test_training_lock_rejects_concurrent_runs():
         acquire_training_lock(Session(), uuid.uuid4(), "demand")
 
     assert error.value.code == "training_in_progress"
+
+
+def test_model_selection_uses_validation_only():
+    validation = {
+        "lightgbm": {"wape": 0.30},
+        "seasonal_naive": {"wape": 0.20},
+    }
+    test = {
+        "lightgbm": {"wape": 0.05},
+        "seasonal_naive": {"wape": 0.50},
+    }
+
+    selected, reason = select_model(validation, test)
+
+    assert selected == "seasonal_naive"
+    assert "validation" in reason
+    assert "test window did not select" in reason
+
+
+def test_recursive_backtest_scores_multiple_origins_when_history_allows():
+    series = _series(320)
+    as_of = series[-1][0] + timedelta(days=1)
+
+    result = rolling_origin_recursive_backtest(series, None, 100, as_of)
+
+    assert result["available"] is True
+    assert result["origin_count"] >= 1
+    assert result["lightgbm"]["wape"] >= 0
+    assert result["lightgbm"]["wape"] == result["seasonal_naive"]["wape"]

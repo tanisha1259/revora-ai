@@ -31,8 +31,12 @@ from app.modules.ml.lifecycle import acquire_training_lock, freshness
 ASSUMPTIONS = [
     "Forecasts are constrained room-night demand, not observed unconstrained demand.",
     "Realized history excludes current and future nights; capacity limits can censor demand.",
-    "Intervals come from validation residuals and widen with the forecast horizon.",
-    "Evaluation is a one-step-ahead chronological backtest, not a guarantee of future accuracy.",
+    "Intervals come from one-step validation residuals and widen with the forecast horizon; "
+    "they are not unconstrained-demand prediction intervals.",
+    "Model selection uses validation WAPE only. The held-out test window is reported once and "
+    "never selects the model.",
+    "The bounded rolling-origin backtest re-forecasts several 14-day windows recursively; "
+    "it is a check on multi-step behaviour, not a guarantee of future accuracy.",
 ]
 
 

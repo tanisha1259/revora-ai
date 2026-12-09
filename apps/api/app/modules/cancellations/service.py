@@ -12,6 +12,7 @@ from app.core.errors import AppError
 from app.modules.bookings.models import Booking, BookingImport
 from app.modules.cancellations.features import (
     ELIGIBLE_STATUSES,
+    MAX_PREDICTIONS,
     RESOLVED_STATUSES,
     InsufficientDataError,
     predict_future,
@@ -35,7 +36,13 @@ ASSUMPTIONS = [
     "Resolved outcomes include cancellations and completed stays; "
     "no-shows are modeled separately and excluded.",
     "Probabilities are estimates from historical patterns, not guest intent.",
-    "Risk levels use fixed probability bands and are not financial guarantees.",
+    "Risk levels use probability bands and are not financial guarantees.",
+    "Model selection uses validation PR-AUC only; the held-out test window is reported "
+    "once and never selects the model.",
+    "Discrimination (ROC-AUC, PR-AUC) and calibration (Brier) are measured on historical "
+    "samples; weak metrics mean probabilities should not be treated as precise.",
+    "At most the first 500 eligible future confirmed bookings are scored at training time; "
+    "the distribution and paginated list reflect only scored bookings.",
 ]
 
 
@@ -163,6 +170,7 @@ def risk(
     *,
     risk_level: str | None = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> CancellationResponse:
     hotel_service.require_member(session, hotel.organization_id, profile_id)
     run = session.execute(
@@ -179,8 +187,17 @@ def risk(
         "currency": hotel.currency,
         "location": hotel.location,
     }
+    scoring_scope = (
+        f"Scores cover at most the first {MAX_PREDICTIONS} eligible future confirmed "
+        "bookings captured when the model was trained."
+    )
     if run is None:
-        return CancellationResponse(hotel=hotel_summary, assumptions=ASSUMPTIONS)
+        return CancellationResponse(
+            hotel=hotel_summary,
+            assumptions=ASSUMPTIONS,
+            scoring_limit=MAX_PREDICTIONS,
+            scoring_scope=scoring_scope,
+        )
 
     stale, reason = freshness(session, hotel.id, run.created_at, run.training_cutoff, as_of)
     stored = run.predictions
@@ -200,7 +217,8 @@ def risk(
     filtered = all_bookings
     if risk_level in counts:
         filtered = [item for item in all_bookings if item.get("risk_level") == risk_level]
-    bookings = [RiskBooking.model_validate(item) for item in filtered[:limit]]
+    total_matching = len(filtered)
+    bookings = [RiskBooking.model_validate(item) for item in filtered[offset : offset + limit]]
     assumptions = list(stored.get("assumptions", ASSUMPTIONS))
     if "synthetic" in run.data_labels:
         assumptions.append(
@@ -220,4 +238,10 @@ def risk(
         bookings=bookings,
         risk_bands=dict(stored.get("risk_bands", {})),
         assumptions=assumptions,
+        total_matching=total_matching,
+        limit=limit,
+        offset=offset,
+        scored_total=total,
+        scoring_limit=MAX_PREDICTIONS,
+        scoring_scope=scoring_scope,
     )

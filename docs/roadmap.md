@@ -1,6 +1,6 @@
 # Revora AI — Roadmap
 
-Status: M1.1 database foundation is complete and live-verified. M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the deterministic M4 analytics slice, demand forecasting, and cancellation prediction are implemented. Ownership transfer remains open.
+Status: M1.1 database foundation is complete and live-verified. M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the deterministic M4 analytics slice, demand forecasting, cancellation prediction, and constrained pricing optimization are implemented. Ownership transfer and approvals remain open.
 Target: functional MVP in roughly 30 days, with a minimal deployment early.
 
 ## Guiding rules
@@ -28,7 +28,7 @@ Target: functional MVP in roughly 30 days, with a minimal deployment early.
 | M9 | Billing | Simulated plans, entitlements, billing UI |
 | M10 | Hardening | Security, E2E, performance, deployment, synthetic demo |
 
-M2 and M3 are complete, including the deterministic M4 metrics slice: stay expansion, realized versus booked revenue, daily/monthly trends, segment and channel breakdowns, and the Analytics UI. The M4 forecasting slice and M5 cancellation model are also implemented: leakage-safe LightGBM models, chronological baselines, stored model versions, forecasts with intervals, and future-booking risk scores. Room types, pricing policies, pricing optimization, and a data-quality exception workflow remain open. Forecast and cancellation metrics reflect synthetic or sample history and are not live accuracy claims.
+M2 and M3 are complete, including the deterministic M4 metrics slice: stay expansion, realized versus booked revenue, daily/monthly trends, segment and channel breakdowns, and the Analytics UI. The forecasting and cancellation slices are implemented: leakage-safe LightGBM models, chronological baselines, validation-only model selection, stored model versions, forecasts with intervals, a bounded recursive backtest, and future-booking risk scores with pagination. The constrained pricing optimizer, simulations, and recommendation UI are also implemented as advisory output; human approval, pricing policies, and room types remain open. Forecast, cancellation, and pricing evidence reflects synthetic or sample history and is not a live accuracy or uplift claim.
 
 ## 30-day outline
 
@@ -121,5 +121,18 @@ Evaluate public forecasting datasets for daily or booking-level dates, enough hi
 - [x] Versioned runs with provenance, cutoff, feature schema, metrics, predictions, and joblib artifacts
 - [x] Owner/admin-only training, tenant isolation, advisory locking, insufficient-data errors, and stale-model flags
 - [x] Flutter-free UI: Forecasting and Cancellation Risk pages with hotel, horizon, and risk filters
+- [x] Validation-only model selection, honest test-window wording, and a bounded recursive backtest where history allows
+- [x] Cancellation table pagination plus explicit scoring limit and scope disclosure
 - [ ] Live accuracy claims on uploaded hotel data (deferred until real history is available)
-- [ ] Pricing optimization and LLM narration (deferred)
+
+## Pricing acceptance
+
+- [x] Forward migration `0006_pricing_recommendations` for pricing configuration and versioned runs with forced RLS
+- [x] Deterministic optimizer with capacity, trailing realized ADR references, forecasts, uncertainty, and existing reservations
+- [x] Configurable floors, ceilings, maximum daily change, elasticity, rounding, and conservative/balanced/aggressive strategies
+- [x] Separate existing reservations from incremental demand; gate cancellation influence on model reliability
+- [x] Baseline versus recommended revenue under identical assumptions, with 7/14/30/90-day horizons and elasticity sensitivity
+- [x] Insufficient-history, missing-forecast, invalid-constraint, zero-demand, and capacity-limit handling
+- [x] Owner/admin generation and configuration, member reads, tenant isolation, advisory locking, and append-only runs
+- [x] Pricing page with KPIs, reference-versus-recommended chart, paginated daily table, sensitivity, warnings, and provenance
+- [ ] Human approval workflow and LLM narration (deferred)

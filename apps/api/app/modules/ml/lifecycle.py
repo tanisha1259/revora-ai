@@ -39,6 +39,21 @@ def acquire_training_lock(session: Session, hotel_id: uuid.UUID, kind: str) -> N
         )
 
 
+def acquire_run_lock(session: Session, hotel_id: uuid.UUID, kind: str, label: str) -> None:
+    """Fail fast when another run of the same kind holds the hotel lock."""
+
+    key = f"{kind}:{hotel_id}"
+    locked = session.execute(
+        text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"), {"key": key}
+    ).scalar()
+    if not locked:
+        raise AppError(
+            f"A {label} is already in progress for this hotel.",
+            code="run_in_progress",
+            status_code=409,
+        )
+
+
 def freshness(
     session: Session,
     hotel_id: uuid.UUID,

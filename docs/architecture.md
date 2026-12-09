@@ -1,6 +1,6 @@
 # Revora AI — Architecture
 
-Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, and cancellation prediction are implemented.
+Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, cancellation prediction, and constrained pricing optimization are implemented.
 Last updated: 2026-12-08.
 
 ## 1. Product scope
@@ -48,9 +48,10 @@ Current backend modules:
 - `modules/bookings/` — canonical CSV validation, imports, synthetic sample, analytics
 - `modules/forecasting/` — leakage-safe daily demand features, LightGBM training, recursive forecasts, run persistence
 - `modules/cancellations/` — booking-time feature engineering, classification, calibration, future-booking risk scoring
+- `modules/pricing/` — framework-independent constrained optimizer, revenue simulation, configuration and versioned run persistence
 - `modules/ml/` — shared model-run locking, freshness checks, and artifact persistence
 - `modules/system/` — health, version, readiness
-- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, analytics, forecasting, and cancellations
+- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, analytics, forecasting, cancellations, and pricing
 - `api/deps.py` — verified-user and RLS-scoped session dependencies
 
 Create a module only when it contains working code and tests. Do not import FastAPI into future ML or agent modules.
@@ -90,9 +91,12 @@ Supabase Auth owns credentials and sessions. The Next.js app uses `@supabase/ssr
 | `POST /hotels/{id}/forecast/train` | Owner/admin trains a demand model and stores a new version |
 | `GET /hotels/{id}/forecast` | Latest forecast sliced to a 7–90 day horizon, with history, intervals, and metrics |
 | `POST /hotels/{id}/cancellation/train` | Owner/admin trains a cancellation model and scores eligible future bookings |
-| `GET /hotels/{id}/cancellation` | Latest risk scores with optional level filter, distribution, bands, and evidence |
+| `GET /hotels/{id}/cancellation` | Latest risk scores with optional level filter, pagination, distribution, bands, and evidence |
+| `GET /hotels/{id}/pricing` | Saved constraints and the latest recommendation run for a 7/14/30/90-day horizon |
+| `PUT /hotels/{id}/pricing/config` | Owner/admin saves pricing constraints |
+| `POST /hotels/{id}/pricing/recommendations` | Owner/admin generates a deterministic, capacity-constrained run |
 
-The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Overview, Hotels, hotel detail, Analytics, Forecasting, and Cancellation Risk are functional; Pricing and AI Insights render explicit planned states rather than invented metrics.
+The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Overview, Hotels, hotel detail, Analytics, Forecasting, Cancellation Risk, and Pricing are functional; AI Insights renders an explicit planned state rather than invented metrics.
 
 ### Database roles
 
@@ -123,6 +127,8 @@ Policy summary:
 - `booking_imports`: members read; owners/admins/analysts insert with their own profile as `imported_by`; rows are append-only. Owners/admins can delete only `synthetic_sample` rows.
 - `bookings`: members read; owners/admins/analysts insert only when the hotel and import belong to the same organization. Imports and bookings are never updated in place. Owners/admins can delete only bookings whose import is a `synthetic_sample`.
 - `demand_model_runs`, `cancellation_model_runs`: members read; owners/admins insert with `trained_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store metrics, feature schema, predictions, provenance, and an artifact path.
+- `pricing_configs`: members read; owners/admins insert/update with `updated_by = app.current_user_id()` and a hotel in the same organization. One row per hotel.
+- `pricing_recommendation_runs`: members read; owners/admins insert with `created_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store constraints, provenance, summary, daily recommendations, sensitivity, assumptions, warnings, and data labels.
 - Deletion blocks self-removal and admin removal of owners/admins.
 - A `BEFORE DELETE OR UPDATE` trigger blocks `revora_app` from removing the last owner, serializing per organization with an advisory lock. Violations raise `23514`. Privileged roles and `auth.users` cascades are exempt; ownership transfer is not implemented yet.
 
@@ -168,19 +174,20 @@ Use `UNIQUE NULLS NOT DISTINCT` (or an equivalent expression index) for nullable
 
 ## 6. ML and agent plans
 
-Forecasting uses daily net rooms sold per hotel, with seasonal-naive/moving-average baselines and a gradient-boosted model with p10/p50/p90 outputs. Validation is rolling-origin backtest, never random split. A model is used only if it beats the baseline by a defined margin; otherwise report and use the baseline honestly.
+Forecasting uses daily net rooms sold per hotel, with seasonal-naive baselines and a gradient-boosted model with widening interval bounds. Evaluation uses chronological validation and test windows; model selection uses validation WAPE only, and a bounded rolling-origin recursive backtest re-forecasts short windows to check multi-step behaviour when history allows. A model is used only if it beats the baseline on validation; otherwise report and use the baseline honestly.
 
-Cancellation prediction uses calibrated logistic regression and XGBoost with only information available at prediction time. Forbidden features include final cancellation status, cancellation date, and post-booking outcomes. Store SHAP factors as structured JSON.
+Cancellation prediction uses calibrated logistic regression and LightGBM with only information available at prediction time. Forbidden features include final cancellation status, cancellation date, and post-booking outcomes. Model selection uses validation PR-AUC only; test precision, recall, F1, ROC-AUC, PR-AUC, and Brier calibration are reported without selecting the model.
 
 Pricing is deterministic:
 
 ```text
-demand_multiplier = (candidate_price / current_price) ^ (-elasticity)
-expected_rooms = min(forecast_rooms × demand_multiplier, rooms_available)
-expected_revenue = candidate_price × expected_rooms
+demand_multiplier = (candidate_price / reference_rate) ^ (-elasticity)
+incremental_base = strategy_demand − existing_expected_rooms
+expected_rooms = min(incremental_base × demand_multiplier, capacity − existing_expected_rooms)
+expected_revenue = existing_fixed_revenue + candidate_price × expected_rooms
 ```
 
-Elasticity is an explicit simulation assumption, not a learned causal fact. Enforce rate floors, ceilings, and maximum daily change; do not recommend beyond the forecast horizon; store full evidence; hold the current rate if no candidate improves the baseline.
+Existing confirmed reservations are never repriced; only incremental demand is priced, so forecasts and existing reservations are not double-counted. Forecast demand is already net of historical cancellations; cancellation probabilities are applied only to existing reservations and only when the model passes a ROC-AUC and Brier skill reliability gate. Candidate prices are bounded by configured floors, ceilings, and maximum daily change, evaluated deterministically, and compared with the reference-rate baseline under identical assumptions. Strategies select the forecast point, lower, or upper bound and the allowed share of the change cap. Elasticity is an explicit simulation assumption, not a learned causal fact. Full evidence, sensitivity scenarios, assumptions, and warnings are stored; the reference rate is held when no candidate improves the baseline by the strategy threshold.
 
 Leakage prevention: split by time, use only information available at the prediction origin, fit preprocessing on training data only, and never use future ADR, inventory, or cancellation outcomes.
 
@@ -225,6 +232,6 @@ Deployment: Vercel (web), Render (API, plus worker when needed), Supabase (datab
 
 ## 9. Current boundaries (M1–M3)
 
-Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, stored model versions, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
+Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, constrained deterministic pricing recommendations with versioned runs, stored model versions, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
 
-Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, pricing optimization, LangGraph, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, and cancellation probabilities are historical estimates rather than guest intent or financial guarantees.
+Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, automatic rate pushing, LangGraph, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, cancellation probabilities are historical estimates rather than guest intent or financial guarantees, and pricing uplift is a simulation assumption rather than validated causal impact.

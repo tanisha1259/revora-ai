@@ -7,7 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.api.deps import get_current_user, get_tenant_db
 from app.core.errors import AppError
+from app.main import app
+from app.modules.auth.jwt import AuthenticatedUser
 from app.modules.cancellations import service as cancellation_service
 from app.modules.cancellations.features import (
     ALL_FEATURES,
@@ -15,8 +18,10 @@ from app.modules.cancellations.features import (
     build_frame,
     chronological_split,
     predict_future,
+    select_model,
     train_cancellation_model,
 )
+from app.modules.cancellations.schemas import CancellationResponse, RiskBooking
 
 
 def _booking(
@@ -155,3 +160,94 @@ def test_cancellation_training_requires_owner_or_admin(monkeypatch):
         cancellation_service.train(object(), hotel, uuid.uuid4(), date(2026, 1, 1))
 
     assert error.value.status_code == 403
+
+
+def test_cancellation_selection_uses_validation_only():
+    validation = {
+        "lightgbm": {"pr_auc": 0.40},
+        "logistic_regression": {"pr_auc": 0.50},
+    }
+    test = {
+        "lightgbm": {"pr_auc": 0.90},
+        "logistic_regression": {"pr_auc": 0.10},
+    }
+
+    selected, reason = select_model(validation, test)
+
+    assert selected == "logistic_regression"
+    assert "validation" in reason
+    assert "test window did not select" in reason
+
+
+class _PaginationSession:
+    def execute(self, *args, **kwargs):
+        return SimpleNamespace(scalar_one_or_none=lambda: None, scalar=lambda: None)
+
+    def commit(self):
+        pass
+
+
+def _risk_booking(index: int):
+    return RiskBooking(
+        booking_id=f"B-{index}",
+        arrival_date=date(2026, 1, 1) + timedelta(days=index),
+        departure_date=date(2026, 1, 3) + timedelta(days=index),
+        stay_nights=2,
+        lead_time_days=14,
+        room_quantity=1,
+        adr=180.0,
+        market_segment="Leisure",
+        channel="Direct",
+        room_type="Standard",
+        probability=0.25,
+        risk_level="medium",
+        factors=[],
+    )
+
+
+def test_cancellation_risk_http_paginates_twenty_rows_per_page(client, monkeypatch):
+    hotel = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        name="Revora Grand",
+        timezone="UTC",
+        room_capacity=120,
+        currency="USD",
+        location="Test City",
+    )
+    seen: dict[str, object] = {}
+
+    def fake_risk(
+        session, current_hotel, profile_id, as_of, *, risk_level=None, limit=50, offset=0
+    ):
+        seen.update(limit=limit, offset=offset, risk_level=risk_level)
+        return CancellationResponse(
+            hotel={"id": str(current_hotel.id), "name": current_hotel.name},
+            bookings=[_risk_booking(index) for index in range(offset, offset + limit)],
+            total_matching=45,
+            limit=limit,
+            offset=offset,
+        )
+
+    monkeypatch.setattr(cancellation_service.hotel_service, "get_hotel", lambda *args: hotel)
+    monkeypatch.setattr(cancellation_service, "risk", fake_risk)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id=uuid.uuid4(), email="manager@example.com"
+    )
+    app.dependency_overrides[get_tenant_db] = lambda: _PaginationSession()
+
+    try:
+        response = client.get(
+            f"/hotels/{hotel.id}/cancellation", params={"limit": 20, "offset": 20}
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert seen == {"limit": 20, "offset": 20, "risk_level": None}
+    assert body["limit"] == 20
+    assert body["offset"] == 20
+    assert body["total_matching"] == 45
+    assert len(body["bookings"]) == 20
+    assert body["bookings"][0]["booking_id"] == "B-20"

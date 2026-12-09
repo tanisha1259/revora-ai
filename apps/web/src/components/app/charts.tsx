@@ -2,6 +2,7 @@ import type {
   ForecastHistoryPoint,
   ForecastPoint,
   MonthlyPoint,
+  PricingRecommendation,
   TrendPoint,
 } from "@/lib/api";
 import {
@@ -470,6 +471,109 @@ export function DemandForecastChart({
           >
             Capacity {formatNumber(capacity)}
           </text>
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+export function PricingRateChart({
+  data,
+  currency,
+}: {
+  data: PricingRecommendation[];
+  currency: string;
+}) {
+  const plotWidth = WIDTH - PADDING.left - PADDING.right;
+  const plotHeight = HEIGHT - PADDING.top - PADDING.bottom;
+  const reference = data.map((point) => point.reference_rate);
+  const recommended = data.map((point) => point.recommended_rate);
+  const peak = Math.max(1, ...reference, ...recommended);
+  const domain = peak * 1.1;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((tick) => tick * domain);
+  const dateLabels = labelIndexes(data.length);
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-4 text-xs text-muted">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-0.5 w-4 rounded border-t border-dashed border-slate-400" />
+          Reference rate
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-0.5 w-4 rounded bg-primary" />
+          Recommended rate
+        </span>
+      </div>
+      <svg
+        aria-label="Daily reference and recommended room rates"
+        className="h-auto w-full"
+        role="img"
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      >
+        <title>Daily reference and recommended room rates</title>
+        <g transform={`translate(${PADDING.left} ${PADDING.top})`}>
+          {ticks.map((tick) => {
+            const y = scale(tick, domain, plotHeight);
+            return (
+              <g key={tick}>
+                <line stroke={GRID} strokeWidth="1" x1="0" x2={plotWidth} y1={y} y2={y} />
+                <text
+                  fill={AXIS_TEXT}
+                  fontSize="11"
+                  fontWeight="500"
+                  textAnchor="end"
+                  x="-10"
+                  y={y + 4}
+                >
+                  {formatCompactCurrency(tick, currency)}
+                </text>
+              </g>
+            );
+          })}
+          <line
+            stroke="#cbd5e1"
+            strokeWidth="1"
+            x1="0"
+            x2={plotWidth}
+            y1={plotHeight}
+            y2={plotHeight}
+          />
+          <path
+            d={linePath(reference, domain, plotWidth, plotHeight)}
+            fill="none"
+            stroke="#94a3b8"
+            strokeDasharray="4 4"
+            strokeWidth="1.5"
+          />
+          <path
+            d={linePath(recommended, domain, plotWidth, plotHeight)}
+            fill="none"
+            stroke="#146b60"
+            strokeWidth="2"
+          />
+          {dateLabels.map((index) => {
+            if (!data[index]) {
+              return null;
+            }
+            return (
+              <text
+                fill={AXIS_TEXT}
+                fontSize="11"
+                fontWeight="500"
+                key={data[index].date}
+                textAnchor={anchor(index, data.length)}
+                x={
+                  data.length > 1
+                    ? (index * plotWidth) / (data.length - 1)
+                    : plotWidth / 2
+                }
+                y={plotHeight + 24}
+              >
+                {formatShortDate(data[index].date)}
+              </text>
+            );
+          })}
         </g>
       </svg>
     </div>

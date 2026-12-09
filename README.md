@@ -4,7 +4,7 @@
 
 Revora AI is a multi-tenant B2B SaaS platform for hotel revenue intelligence.
 
-> Current status: **M1.1 database foundation**, **M1.2 authentication**, **M1.3 organization onboarding**, **M2 hotels**, **M3 CSV ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, and **cancellation prediction** are implemented. Pricing, LangGraph, and billing are not implemented. Do not start the next milestone without approval.
+> Current status: **M1.1 database foundation**, **M1.2 authentication**, **M1.3 organization onboarding**, **M2 hotels**, **M3 CSV ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, **cancellation prediction**, and **constrained pricing optimization** are implemented. LangGraph and billing are not implemented. Do not start the next milestone without approval.
 
 ## What works
 
@@ -18,8 +18,9 @@ Revora AI is a multi-tenant B2B SaaS platform for hotel revenue intelligence.
 - Filterable Analytics page with daily and monthly trends plus market-segment and channel breakdowns
 - LightGBM demand forecasting with a seasonal-naive baseline, leakage-safe features, chronological backtests, recursive 7/14/30/90-day forecasts, validation-derived intervals, and realized-versus-predicted charts
 - LightGBM cancellation scoring with a logistic-regression baseline, booking-time-only features, chronological precision/recall/F1/ROC-AUC/PR-AUC/calibration, risk bands, and evidence factors for future confirmed bookings
+- Deterministic, capacity-constrained pricing recommendations with configurable floors, ceilings, maximum daily change, elasticity assumptions, three strategies, elasticity sensitivity, and per-day simulated revenue explanations
 - Versioned model runs with stored provenance, feature schema, metrics, predictions, and joblib artifacts under a configurable directory
-- Responsive Next.js workspace shell with functional Hotels, Analytics, Forecasting, and Cancellation Risk modules
+- Responsive Next.js workspace shell with functional Hotels, Analytics, Forecasting, Cancellation Risk, and Pricing modules
 - FastAPI backend with `GET /health`, `GET /version`, and `GET /ready`
 - SQLAlchemy 2.x + Psycopg 3 with lazy engines and request-scoped sessions
 - PostgreSQL RLS, least-privilege roles, and transaction-scoped tenant identity
@@ -75,6 +76,7 @@ npm run dev:web
 | Analytics | http://127.0.0.1:8001/analytics?hotel_id=...&start_date=...&end_date=... (Bearer token) |
 | Forecast | http://127.0.0.1:8001/hotels/{id}/forecast?horizon_days=30 (Bearer token) |
 | Cancellation risk | http://127.0.0.1:8001/hotels/{id}/cancellation?risk_level=high (Bearer token) |
+| Pricing | http://127.0.0.1:8001/hotels/{id}/pricing?horizon_days=30 (Bearer token) |
 | OpenAPI docs | http://127.0.0.1:8001/docs |
 
 `/health` never touches the database. `/ready` checks connectivity and returns a generic `503` when unavailable.
@@ -142,7 +144,7 @@ Run from `apps/api`, only with explicit approval for cloud databases:
 
 Never use `create_all()` for production migrations. Review every generated migration.
 
-The initial migration expects Supabase `auth.users` and creates the tenancy tables, `revora_app`, `revora_runtime`, RLS policies, helper functions, grants, and the last-owner guard. Revision `0003_hotels_bookings` adds hotels, booking imports, and bookings with forced RLS, column-level grants, and consistency policies. Revision `0004_synthetic_reset` adds the synthetic-replacement guard, and `0005_forecasting_cancellations` adds the append-only demand and cancellation model-run tables with forced RLS. Validate the chain offline before applying:
+The initial migration expects Supabase `auth.users` and creates the tenancy tables, `revora_app`, `revora_runtime`, RLS policies, helper functions, grants, and the last-owner guard. Revision `0003_hotels_bookings` adds hotels, booking imports, and bookings with forced RLS, column-level grants, and consistency policies. Revision `0004_synthetic_reset` adds the synthetic-replacement guard, `0005_forecasting_cancellations` adds the append-only demand and cancellation model-run tables with forced RLS, and `0006_pricing_recommendations` adds pricing configuration and versioned recommendation runs with forced RLS. Validate the chain offline before applying:
 
 ```bash
 cd apps/api
@@ -230,12 +232,12 @@ npm run lint:web && npm run typecheck:web && npm run build:web
 ## Verification status
 
 - Tenancy and hotel/booking migrations applied through `0003_hotels_bookings`; live hotel creation, synthetic import, duplicate rejection, analytics, and overview verification succeeded.
-- `0004_synthetic_reset` and `0005_forecasting_cancellations` are written and offline-validated; apply them with explicit approval before using synthetic replacement or the model-run tables.
+- `0004_synthetic_reset`, `0005_forecasting_cancellations`, and `0006_pricing_recommendations` are written and offline-validated; apply them with explicit approval before using synthetic replacement, the model-run tables, or pricing.
 - Live two-user tenant-isolation verification passed against the development Supabase project.
 - Database rollback, forced RLS, role permissions, and least-privilege runtime access verified for M1.
-- Backend: **123 passed, 10 optional integration tests skipped**; Ruff check and format pass.
+- Backend: **143 passed, 10 optional integration tests skipped**; Ruff check and format pass.
 - Frontend: ESLint, TypeScript check, and production build pass.
-- Forecasting and cancellation metrics come from deterministic synthetic data and synthetic tests; they are evaluation evidence, not claims about live hotel accuracy.
+- Forecasting, cancellation, and pricing metrics and simulations come from deterministic synthetic data and synthetic tests; they are evaluation evidence, not claims about live hotel accuracy or realized uplift.
 - Remaining limitation: the two-user live check cannot exercise every synthetic analyst/viewer permutation; the opt-in local integration suite covers the full matrix. Integration tests have also not been run in this environment because no local PostgreSQL test database was configured. The hotel/booking cross-tenant RLS spot check below has not been executed in this environment.
 
 ## Data import
@@ -246,4 +248,4 @@ The hotel detail page provides the template, preview, import, import history, an
 
 ## Not implemented yet
 
-Room types, pricing policies, pricing optimization, LangGraph, billing, audit-log UI, ownership transfer, invitations, password reset, and MFA. Forecast and cancellation models are trained on realized history, not external market signals, and the LLM never invents metrics. Do not start the next milestone without approval.
+Room types, pricing policies, LangGraph, billing, audit-log UI, ownership transfer, invitations, password reset, and MFA. Pricing recommendations are advisory simulations, not automatic rate pushes; elasticity is an explicit assumption, not a learned causal fact. Forecast and cancellation models are trained on realized history, not external market signals, and the LLM never invents metrics. Do not start the next milestone without approval.

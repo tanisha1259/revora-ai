@@ -28,7 +28,7 @@ const navigation = [
     icon: CancellationIcon,
     soon: false,
   },
-  { label: "Pricing", href: "/dashboard/pricing", icon: PricingIcon, soon: true },
+  { label: "Pricing", href: "/dashboard/pricing", icon: PricingIcon, soon: false },
   { label: "AI Insights", href: "/dashboard/ai-insights", icon: AgentIcon, soon: true },
 ];
 

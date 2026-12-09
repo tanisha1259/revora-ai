@@ -20,6 +20,9 @@ class ForecastMetrics(BaseModel):
     selected_model: str
     selected_reason: str
     uncertainty_half_width: float
+    evaluation_version: str | None = None
+    selection_split: str | None = None
+    recursive_backtest: dict[str, object] | None = None
 
 
 class ForecastModelSummary(BaseModel):

@@ -37,8 +37,15 @@ def get_cancellation_risk(
     session: TenantDb,
     risk_level: Literal["high", "medium", "low"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> CancellationResponse:
     hotel = hotel_service.get_hotel(session, hotel_id)
     return service.risk(
-        session, hotel, user.id, hotel_today(hotel.timezone), risk_level=risk_level, limit=limit
+        session,
+        hotel,
+        user.id,
+        hotel_today(hotel.timezone),
+        risk_level=risk_level,
+        limit=limit,
+        offset=offset,
     )

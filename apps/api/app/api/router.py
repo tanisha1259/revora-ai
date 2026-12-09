@@ -8,6 +8,7 @@ from app.api.routes import (
     forecasting,
     hotels,
     organizations,
+    pricing,
     system,
 )
 
@@ -21,3 +22,4 @@ api_router.include_router(bookings.template_router)
 api_router.include_router(analytics.router)
 api_router.include_router(forecasting.router)
 api_router.include_router(cancellations.router)
+api_router.include_router(pricing.router)

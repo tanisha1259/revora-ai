@@ -11,9 +11,9 @@ Read this file before changing code. If it conflicts with a direct user instruct
 
 ## Current milestone
 
-**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, and **cancellation prediction** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, and LightGBM cancellation risk with a logistic baseline.
+**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, **cancellation prediction**, and **constrained pricing optimization** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, LightGBM cancellation risk with a logistic baseline, and deterministic capacity-constrained pricing recommendations with versioned runs.
 
-Pricing optimization, room types, pricing policies, LangGraph, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
+Room types, pricing policies, automatic rate pushing, approvals, LangGraph, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
 
 ## Source of truth
 
@@ -126,6 +126,8 @@ data              Small sample data; generated data is gitignored
 - Copy currency from the hotel and reject mixed-currency aggregation. Lock the hotel currency after bookings exist.
 - Replacing synthetic data must require explicit confirmation and delete only `synthetic_sample` imports/bookings, never uploaded rows.
 - Forecast and cancellation models use only information available at the prediction origin. Never use target-day outcomes, status, or post-booking fields as features. Score only future confirmed bookings, exclude unresolved and no-show stays from training targets, and report metrics against a deterministic baseline.
+- Select forecasting and cancellation models on validation metrics only; never let the held-out test window choose the model. Label evaluation methodology versions and preserve older runs rather than rewriting them.
+- Pricing recommendations are deterministic and advisory. Separate existing reservations from incremental demand, apply cancellation risk only to existing reservations and only when the model passes a reliability gate, and compare baseline and recommended revenue under identical assumptions. Never claim guaranteed or empirically validated uplift.
 - Store model versions with provenance, training cutoff, feature schema, metrics, and predictions. Persist artifacts under `REVORA_MODEL_ARTIFACT_DIR`; never deserialize a user upload. Serialize concurrent training per hotel and model kind.
 - Core analytics, forecasting, and pricing must work when the LLM is unavailable.
 

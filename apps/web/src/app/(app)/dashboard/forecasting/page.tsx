@@ -9,6 +9,7 @@ import {
   ApiError,
   fetchForecast,
   listHotels,
+  type ForecastMetrics,
   type ForecastResponse,
 } from "@/lib/api";
 import { getMe, requireAuth } from "@/lib/auth";
@@ -76,7 +77,8 @@ export default async function ForecastingPage({
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Forecasting</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             Daily room-night demand from a leakage-safe LightGBM model, compared with a
-            seasonal naive baseline on a chronological backtest.
+            seasonal naive baseline. Selection uses validation WAPE only, and a bounded
+            recursive backtest checks multi-step behaviour when history allows.
           </p>
         </div>
         <ModelTrainButton
@@ -308,10 +310,56 @@ function ForecastContent({
             </tbody>
           </table>
         </div>
+        <div className="border-t border-line bg-canvas px-5 py-3 text-xs text-muted">
+          {model.metrics.evaluation_version
+            ? `Evaluation method: ${model.metrics.evaluation_version}. The test window was reported, not used to select the model.`
+            : "Legacy run: the evaluation method version was not stored. Retrain to record validation-only selection."}
+        </div>
+        <RecursiveBacktest value={model.metrics} />
       </section>
 
       <Assumptions items={forecast.assumptions} />
     </>
+  );
+}
+
+function RecursiveBacktest({ value }: { value: ForecastMetrics }) {
+  const raw = value.recursive_backtest;
+  if (!raw || raw.available !== true) {
+    return null;
+  }
+  const horizon = Number(raw.horizon_days ?? 0);
+  const origins = Number(raw.origin_count ?? 0);
+  const lightgbm = (raw.lightgbm ?? {}) as Record<string, number>;
+  const baseline = (raw.seasonal_naive ?? {}) as Record<string, number>;
+
+  return (
+    <div className="border-t border-line px-5 py-4">
+      <p className="text-sm font-semibold text-ink">Recursive multi-step check</p>
+      <p className="mt-1 text-xs leading-5 text-muted">
+        One-step errors above do not show how prediction feedback behaves. This bounded
+        rolling-origin check re-forecasts {horizon}-day windows recursively at {origins}{" "}
+        earlier origin{origins === 1 ? "" : "s"}.
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="rounded border border-line bg-canvas px-3.5 py-3">
+          <p className="text-xs font-semibold text-ink">LightGBM</p>
+          <p className="tabular mt-1.5 text-xs text-muted">
+            MAE {formatNumber(lightgbm.mae ?? 0, 2)} · RMSE{" "}
+            {formatNumber(lightgbm.rmse ?? 0, 2)} · WAPE{" "}
+            {formatPercent(lightgbm.wape ?? 0)}
+          </p>
+        </div>
+        <div className="rounded border border-line bg-canvas px-3.5 py-3">
+          <p className="text-xs font-semibold text-ink">Seasonal naive</p>
+          <p className="tabular mt-1.5 text-xs text-muted">
+            MAE {formatNumber(baseline.mae ?? 0, 2)} · RMSE{" "}
+            {formatNumber(baseline.rmse ?? 0, 2)} · WAPE{" "}
+            {formatPercent(baseline.wape ?? 0)}
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }
 

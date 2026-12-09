@@ -29,6 +29,7 @@ MIN_ROWS = 200
 MIN_CLASS_COUNT = 20
 THRESHOLD = 0.5
 MAX_PREDICTIONS = 500
+EVALUATION_VERSION = "validation-selected-v1"
 
 NUMERIC_FEATURES = [
     "lead_time_days",
@@ -172,6 +173,28 @@ def classification_metrics(
     }
 
 
+def select_model(
+    validation_metrics: dict[str, dict[str, float | None]],
+    _test_metrics: dict[str, dict[str, float | None]],
+) -> tuple[str, str]:
+    """Choose using validation PR-AUC only; test metrics are intentionally ignored."""
+
+    selected = "lightgbm"
+    reason = (
+        "LightGBM matched or improved on the logistic baseline validation PR-AUC; "
+        "the test window did not select the model."
+    )
+    model_pr = validation_metrics["lightgbm"]["pr_auc"]
+    baseline_pr = validation_metrics["logistic_regression"]["pr_auc"]
+    if model_pr is not None and baseline_pr is not None and baseline_pr > model_pr:
+        selected = "logistic_regression"
+        reason = (
+            "Logistic regression had higher validation PR-AUC; the baseline is used for "
+            "risk scores. The test window did not select the model."
+        )
+    return selected, reason
+
+
 def train_cancellation_model(bookings: Iterable[BookingLike]) -> TrainingResult:
     frame = build_frame(bookings)
     train, validation, test = chronological_split(frame)
@@ -228,13 +251,7 @@ def train_cancellation_model(bookings: Iterable[BookingLike]) -> TrainingResult:
         ),
     }
 
-    selected = "lightgbm"
-    reason = "LightGBM matched or improved on the logistic baseline test PR-AUC."
-    model_pr = test_metrics["lightgbm"]["pr_auc"]
-    baseline_pr = test_metrics["logistic_regression"]["pr_auc"]
-    if model_pr is not None and baseline_pr is not None and baseline_pr > model_pr:
-        selected = "logistic_regression"
-        reason = "Logistic regression had higher test PR-AUC; the baseline is used for risk scores."
+    selected, reason = select_model(validation_metrics, test_metrics)
 
     chosen = lightgbm if selected == "lightgbm" else logistic
     pipeline = Pipeline([("prep", preprocessor), ("model", chosen)])
@@ -256,6 +273,8 @@ def train_cancellation_model(bookings: Iterable[BookingLike]) -> TrainingResult:
                 "test": int(len(test)),
                 "cancelled": int(frame["target"].sum()),
             },
+            "evaluation_version": EVALUATION_VERSION,
+            "selection_split": "validation",
         },
         feature_schema={
             "numeric": NUMERIC_FEATURES,
