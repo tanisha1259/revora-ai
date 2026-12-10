@@ -67,6 +67,21 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60)
     model_artifact_dir: str = "var/model-artifacts"
 
+    # Optional OpenAI-compatible LLM provider (for example Groq). The agent
+    # falls back to a deterministic guided-analysis mode when this is unset.
+    agent_llm_api_key: SecretStr | None = None
+    agent_llm_base_url: str = "https://api.groq.com/openai/v1"
+    agent_llm_model: str | None = None
+    agent_llm_timeout_seconds: float = Field(default=20.0, ge=2, le=120)
+    agent_llm_max_tokens: int = Field(default=700, ge=64, le=4096)
+    agent_llm_temperature: float = Field(default=0.1, ge=0, le=2)
+    agent_max_iterations: int = Field(default=4, ge=1, le=8)
+    agent_max_tool_calls: int = Field(default=8, ge=1, le=16)
+    agent_max_input_chars: int = Field(default=4000, ge=100, le=20000)
+    agent_max_history_messages: int = Field(default=12, ge=0, le=40)
+    agent_max_runtime_seconds: float = Field(default=30.0, ge=5, le=120)
+    agent_approval_ttl_minutes: int = Field(default=60, ge=5, le=1440)
+
     @field_validator("cors_origins")
     @classmethod
     def validate_cors_origins(cls, origins: list[str]) -> list[str]:
@@ -112,6 +127,19 @@ class Settings(BaseSettings):
         if not self.supabase_jwt_secret:
             return None
         return self.supabase_jwt_secret.get_secret_value()
+
+    def get_agent_llm_api_key(self) -> str | None:
+        if not self.agent_llm_api_key:
+            return None
+        return self.agent_llm_api_key.get_secret_value()
+
+    @property
+    def agent_llm_configured(self) -> bool:
+        return bool(
+            self.get_agent_llm_api_key()
+            and self.agent_llm_model
+            and self.agent_llm_base_url.rstrip("/")
+        )
 
     @property
     def resolved_supabase_issuer(self) -> str | None:

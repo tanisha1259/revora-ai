@@ -422,6 +422,19 @@ export type PricingRunSummary = {
   created_at: string;
 };
 
+export type PricingScenario = {
+  strategy: string;
+  native_demand_basis: string;
+  common_demand_basis: string;
+  average_recommended_rate: number;
+  baseline_revenue: number;
+  recommended_revenue: number;
+  revenue_change: number;
+  revenue_change_pct: number;
+  held_days: number;
+  native_revenue_change_pct: number;
+};
+
 export type PricingResponse = {
   hotel: {
     id: string;
@@ -436,10 +449,127 @@ export type PricingResponse = {
   run: PricingRunSummary | null;
   summary: PricingSummary | null;
   recommendations: PricingRecommendation[];
+  scenarios: PricingScenario[];
   sensitivity: PricingSensitivityPoint[];
   assumptions: string[];
   warnings: string[];
   data_labels: string[];
+};
+
+export type AgentMode = "llm" | "guided" | "guided_fallback";
+export type AgentApprovalStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "completed"
+  | "failed";
+
+export type AgentEvidence = {
+  source: string;
+  label: string;
+  value: string;
+  date_range: string | null;
+  model_version: string | null;
+  link: string | null;
+  data_labels: string[];
+  limitations: string[];
+};
+
+export type AgentToolRun = {
+  tool: string;
+  status: "ok" | "empty" | "error" | "rejected";
+  summary: string;
+  evidence_count: number;
+  duration_ms: number;
+  error_code: string | null;
+};
+
+export type AgentProposedAction = {
+  kind: "pricing_recommendation_generation";
+  title: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  parameter_hash: string;
+};
+
+export type AgentProviderStatus = {
+  configured: boolean;
+  mode: "llm" | "guided";
+  provider: string;
+  model: string | null;
+  base_url: string | null;
+  message: string;
+  limits: Record<string, number>;
+};
+
+export type AgentConversationSummary = {
+  id: string;
+  hotel_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AgentMessageSummary = {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  mode: string | null;
+  evidence: AgentEvidence[];
+  tool_runs: AgentToolRun[];
+  proposed_action: AgentProposedAction | null;
+  created_at: string;
+};
+
+export type AgentRunSummary = {
+  id: string;
+  conversation_id: string;
+  mode: string;
+  status: string;
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  iterations: number;
+  tool_call_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  latency_ms: number;
+  error_code: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+
+export type AgentApprovalSummary = {
+  id: string;
+  conversation_id: string;
+  run_id: string;
+  action: AgentProposedAction;
+  status: AgentApprovalStatus;
+  requested_by: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  expires_at: string;
+  executed_run_id: string | null;
+  execution_result: Record<string, unknown>;
+  error_code: string | null;
+  created_at: string;
+};
+
+export type AgentQueryResponse = {
+  conversation: AgentConversationSummary;
+  user_message: AgentMessageSummary;
+  assistant_message: AgentMessageSummary;
+  run: AgentRunSummary;
+  approval: AgentApprovalSummary | null;
+};
+
+export type AgentConversationDetail = {
+  conversation: AgentConversationSummary;
+  messages: AgentMessageSummary[];
+  approvals: AgentApprovalSummary[];
+  pending_approval: AgentApprovalSummary | null;
 };
 
 export class ApiError extends Error {
@@ -737,5 +867,70 @@ export function generatePricing(
       method: "POST",
       body: JSON.stringify({ horizon_days: horizonDays, constraints }),
     },
+  );
+}
+
+export function fetchAgentStatus(
+  accessToken: string,
+  hotelId: string,
+): Promise<AgentProviderStatus> {
+  return apiFetch<AgentProviderStatus>(`/hotels/${hotelId}/agent/status`, accessToken);
+}
+
+export function listAgentConversations(
+  accessToken: string,
+  hotelId: string,
+): Promise<AgentConversationSummary[]> {
+  return apiFetch<AgentConversationSummary[]>(
+    `/hotels/${hotelId}/agent/conversations`,
+    accessToken,
+  );
+}
+
+export function getAgentConversation(
+  accessToken: string,
+  hotelId: string,
+  conversationId: string,
+): Promise<AgentConversationDetail> {
+  return apiFetch<AgentConversationDetail>(
+    `/hotels/${hotelId}/agent/conversations/${conversationId}`,
+    accessToken,
+  );
+}
+
+export function askAgent(
+  accessToken: string,
+  hotelId: string,
+  message: string,
+  conversationId?: string | null,
+): Promise<AgentQueryResponse> {
+  return apiFetch<AgentQueryResponse>(`/hotels/${hotelId}/agent/query`, accessToken, {
+    method: "POST",
+    body: JSON.stringify({ message, conversation_id: conversationId ?? null }),
+  });
+}
+
+export function listAgentApprovals(
+  accessToken: string,
+  hotelId: string,
+  limit = 20,
+): Promise<AgentApprovalSummary[]> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  return apiFetch<AgentApprovalSummary[]>(
+    `/hotels/${hotelId}/agent/approvals?${query}`,
+    accessToken,
+  );
+}
+
+export function decideAgentApproval(
+  accessToken: string,
+  hotelId: string,
+  approvalId: string,
+  decision: "approved" | "rejected",
+): Promise<AgentApprovalSummary> {
+  return apiFetch<AgentApprovalSummary>(
+    `/hotels/${hotelId}/agent/approvals/${approvalId}/decision`,
+    accessToken,
+    { method: "POST", body: JSON.stringify({ decision }) },
   );
 }

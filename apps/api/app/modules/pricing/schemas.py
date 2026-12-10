@@ -107,6 +107,19 @@ class PricingRunSummary(BaseModel):
     created_at: datetime
 
 
+class PricingScenario(BaseModel):
+    strategy: str
+    native_demand_basis: str
+    common_demand_basis: str
+    average_recommended_rate: float
+    baseline_revenue: float
+    recommended_revenue: float
+    revenue_change: float
+    revenue_change_pct: float
+    held_days: int
+    native_revenue_change_pct: float
+
+
 class PricingResponse(BaseModel):
     hotel: dict[str, object]
     config: PricingConfigResponse
@@ -114,7 +127,19 @@ class PricingResponse(BaseModel):
     run: PricingRunSummary | None = None
     summary: PricingSummary | None = None
     recommendations: list[PricingRecommendation] = Field(default_factory=list)
+    scenarios: list[PricingScenario] = Field(default_factory=list)
     sensitivity: list[PricingSensitivityPoint] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    data_labels: list[str] = Field(default_factory=list)
+
+
+class PricingScenarioResponse(BaseModel):
+    hotel: dict[str, object]
+    horizon_days: int
+    strategy: str
+    scenarios: list[PricingScenario] = Field(default_factory=list)
+    model: PricingModelInfo | None = None
     assumptions: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     data_labels: list[str] = Field(default_factory=list)

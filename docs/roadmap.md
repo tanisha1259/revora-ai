@@ -22,20 +22,19 @@ Target: functional MVP in roughly 30 days, with a minimal deployment early.
 | M3 | CSV ingestion | Upload, validate, preview, commit, error report, idempotency |
 | M4 | Analytics | Daily metrics, occupancy/ADR/RevPAR, dashboard, data quality |
 | M5 | Forecasting | Baselines, trained model, rolling-origin backtest, intervals, UI |
-| M6 | Cancellation | Resolved-outcome model, calibration, risk bands, UI |
-| M7 | Pricing and approvals | Constrained optimizer, simulations, recommendations, audit |
-| M8 | Agentic AI | LangGraph workflow, assistant, provider adapter, fallback |
-| M9 | Billing | Simulated plans, entitlements, billing UI |
-| M10 | Hardening | Security, E2E, performance, deployment, synthetic demo |
+| M6 | Pricing | Constrained optimizer, simulations, recommendations, scenarios, audit |
+| M7 | Agentic AI | LangGraph workflow, assistant, provider adapter, approvals, fallback |
+| M8 | Billing | Simulated plans, entitlements, billing UI |
+| M9 | Hardening | Security, E2E, performance, deployment, synthetic demo |
 
-M2 and M3 are complete, including the deterministic M4 metrics slice: stay expansion, realized versus booked revenue, daily/monthly trends, segment and channel breakdowns, and the Analytics UI. The forecasting and cancellation slices are implemented: leakage-safe LightGBM models, chronological baselines, validation-only model selection, stored model versions, forecasts with intervals, a bounded recursive backtest, and future-booking risk scores with pagination. The constrained pricing optimizer, simulations, and recommendation UI are also implemented as advisory output; human approval, pricing policies, and room types remain open. Forecast, cancellation, and pricing evidence reflects synthetic or sample history and is not a live accuracy or uplift claim.
+M2 and M3 are complete, including the deterministic M4 metrics slice: stay expansion, realized versus booked revenue, daily/monthly trends, segment and channel breakdowns, and the Analytics UI. The forecasting and cancellation slices are implemented: leakage-safe LightGBM models, chronological baselines, validation-only model selection, stored model versions, forecasts with intervals, a bounded recursive backtest, and future-booking risk scores with pagination. The constrained pricing optimizer, simulations, common-scenario comparison, and recommendation UI are implemented as advisory output; human approval is limited to generating pricing runs, and pricing policies and room types remain open. The M7 assistant is implemented with a bounded LangGraph workflow, allowlisted tools, evidence citations, durable conversations, a deterministic guided fallback, and owner/admin approval before a pricing run is generated. Forecast, cancellation, pricing, and assistant evidence reflects synthetic or sample history and is not a live accuracy or uplift claim.
 
 ## 30-day outline
 
 - **Week 1:** M0, early deployment, M1.1 database foundation, M1.2 auth/onboarding, M2 hotels.
 - **Week 2:** M3 CSV ingestion, synthetic demo data, M4 metrics/dashboard; deploy the first analytics slice.
-- **Week 3:** evaluate public datasets, M5 forecasting, M6 cancellation.
-- **Week 4:** M7 pricing/approvals, M8 agent workflow, M9 billing, M10 hardening and public demo.
+- **Week 3:** evaluate public datasets, M5 forecasting, cancellation risk.
+- **Week 4:** M6 pricing, M7 agent workflow and approvals, M8 billing, M9 hardening and public demo.
 
 Deploy after M0 and again after M4. Do not wait for ML to validate Vercel/Render, CORS, environment variables, health checks, and logs.
 

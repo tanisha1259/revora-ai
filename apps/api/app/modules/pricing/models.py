@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -143,6 +144,9 @@ class PricingRecommendationRun(Base):
     provenance: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     summary: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     recommendations: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False)
+    scenarios: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     sensitivity: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False)
     assumptions: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     warnings: Mapped[list[str]] = mapped_column(JSONB, nullable=False)

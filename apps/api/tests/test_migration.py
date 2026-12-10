@@ -1,4 +1,5 @@
 import io
+import re
 from pathlib import Path
 
 from alembic.config import Config
@@ -94,3 +95,147 @@ def test_pricing_migration_renders_tables_policies_and_constraints():
     assert "strategy IN ('conservative', 'balanced', 'aggressive')" in rendered
     assert "CREATE TRIGGER pricing_configs_set_updated_at" in rendered
     assert "FORCE ROW LEVEL SECURITY" in rendered
+
+
+def test_agent_migration_renders_tables_policies_and_least_privilege_grants():
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.attributes["database_url"] = "postgresql+psycopg://user:password@localhost:5432/postgres"
+    config.output_buffer = io.StringIO()
+
+    command.upgrade(config, "head", sql=True)
+
+    rendered = config.output_buffer.getvalue()
+    for table in (
+        "agent_conversations",
+        "agent_runs",
+        "agent_messages",
+        "agent_workflow_states",
+        "agent_approvals",
+    ):
+        assert f"CREATE TABLE {table}" in rendered
+        assert f"CREATE POLICY {table}_select" in rendered
+        assert f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY" in rendered
+
+    assert "CREATE POLICY agent_approvals_update" in rendered
+    assert "GRANT SELECT, INSERT ON TABLE public.agent_approvals TO revora_app" in rendered
+    assert (
+        "GRANT UPDATE (stage, state) ON TABLE public.agent_workflow_states TO revora_app"
+        in rendered
+    )
+    # Committed approval parameters are immutable: only decision/execution
+    # columns may be updated by the runtime role.
+    assert (
+        "status, decided_by, decided_at, executed_run_id, execution_result, error_code" in rendered
+    )
+    # M6 correction shipped with 0007: pricing config updates are column-scoped
+    # so identity and ownership cannot be rewritten.
+    assert "REVOKE UPDATE ON TABLE public.pricing_configs FROM revora_app" in rendered
+    assert (
+        "min_rate, max_rate, max_change_pct, elasticity, rounding, strategy, updated_by" in rendered
+    )
+    assert "ADD COLUMN scenarios JSONB" in rendered
+    assert "CREATE TRIGGER agent_conversations_set_updated_at" in rendered
+    assert "CREATE TRIGGER agent_workflow_states_set_updated_at" in rendered
+    # Conversation, message, run and workflow visibility is creator-scoped, with
+    # owner/admin access limited to runs that carry an approval.
+    assert "CREATE POLICY agent_conversations_select" in rendered
+    assert "conversation.created_by = app.current_user_id()" in rendered
+    # Approvals start pending and can only move through explicit transitions;
+    # decided rows and their parameters are immutable at the database level.
+    assert "CREATE TRIGGER agent_approvals_guard" in rendered
+    assert "agent approvals must start pending" in rendered
+    assert "agent approval is terminal" in rendered
+    assert "agent approval parameters are immutable" in rendered
+    assert "executed pricing run must match approval tenant" in rendered
+
+
+AGENT_TABLES = {
+    "agent_conversations",
+    "agent_messages",
+    "agent_runs",
+    "agent_workflow_states",
+    "agent_approvals",
+}
+
+
+def _final_agent_policies(sql: str) -> dict[str, tuple[str, str]]:
+    """Return the last definition of each agent table policy in rendered SQL."""
+
+    pattern = re.compile(r"CREATE POLICY\s+(\w+)\s+ON\s+public\.(agent_\w+)(.*?);", re.DOTALL)
+    policies: dict[str, tuple[str, str]] = {}
+    for name, table, body in pattern.findall(sql):
+        policies[name] = (table, body)
+    return policies
+
+
+def _policy_cycles(policies: dict[str, tuple[str, str]]) -> list[str]:
+    graph: dict[str, set[str]] = {table: set() for table in AGENT_TABLES}
+    for table, body in policies.values():
+        graph.setdefault(table, set()).update(re.findall(r"public\.(agent_\w+)", body))
+
+    state: dict[str, int] = {}
+    cycles: list[str] = []
+
+    def visit(table: str, path: list[str]) -> None:
+        state[table] = 1
+        for target in graph.get(table, set()):
+            if state.get(target) == 1:
+                cycles.append(" -> ".join([*path, table, target]))
+            elif state.get(target, 0) == 0:
+                visit(target, [*path, table])
+        state[table] = 2
+
+    for table in sorted(graph):
+        if state.get(table, 0) == 0:
+            visit(table, [])
+    return cycles
+
+
+def test_agent_policies_are_nonrecursive_and_use_guarded_helpers():
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.attributes["database_url"] = "postgresql+psycopg://user:password@localhost:5432/postgres"
+    config.output_buffer = io.StringIO()
+
+    command.upgrade(config, "head", sql=True)
+
+    rendered = config.output_buffer.getvalue()
+    policies = _final_agent_policies(rendered)
+    assert set(policies) >= {
+        "agent_conversations_select",
+        "agent_messages_select",
+        "agent_runs_select",
+        "agent_workflow_states_select",
+        "agent_approvals_select",
+    }
+    assert _policy_cycles(policies) == []
+
+    # The select policies that previously formed the runs/approvals cycle must
+    # delegate to helpers instead of querying another agent table.
+    for policy_name in (
+        "agent_runs_select",
+        "agent_workflow_states_select",
+        "agent_approvals_select",
+    ):
+        table, body = policies[policy_name]
+        assert table in AGENT_TABLES
+        assert re.findall(r"public\.(agent_\w+)", body) == []
+
+    for signature in (
+        "app.agent_conversation_owned(uuid, uuid, uuid)",
+        "app.agent_conversation_matches(uuid, uuid, uuid)",
+        "app.agent_run_matches(uuid, uuid, uuid, uuid)",
+        "app.agent_run_visible(uuid)",
+    ):
+        assert f"CREATE OR REPLACE FUNCTION {signature.split('(')[0]}(" in rendered
+        assert f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC" in rendered
+        assert f"GRANT EXECUTE ON FUNCTION {signature} TO revora_app" in rendered
+    assert rendered.count("SECURITY DEFINER") >= 5
+    assert "SET search_path = public, pg_temp" in rendered
+    assert "CREATE POLICY agent_runs_select ON public.agent_runs" in rendered
+    assert "app.agent_run_visible(id)" in rendered
+    assert "app.agent_conversation_owned(" in rendered
+    assert "app.agent_run_matches(" in rendered
+    messages_table, messages_body = policies["agent_messages_insert"]
+    assert messages_table == "agent_messages"
+    assert "app.agent_conversation_owned(" in messages_body
+    assert "app.has_org_role(" in messages_body

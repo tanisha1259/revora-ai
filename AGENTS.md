@@ -11,9 +11,9 @@ Read this file before changing code. If it conflicts with a direct user instruct
 
 ## Current milestone
 
-**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, **cancellation prediction**, and **constrained pricing optimization** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, LightGBM cancellation risk with a logistic baseline, and deterministic capacity-constrained pricing recommendations with versioned runs.
+**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, **cancellation prediction**, **constrained pricing optimization**, and the **M7 agentic revenue assistant** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, LightGBM cancellation risk with a logistic baseline, deterministic capacity-constrained pricing recommendations with versioned runs, and a LangGraph assistant with allowlisted tools, evidence citation, durable conversations, and owner/admin-approved pricing generation.
 
-Room types, pricing policies, automatic rate pushing, approvals, LangGraph, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
+Room types, pricing policies, automatic rate pushing, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
 
 ## Source of truth
 
@@ -137,7 +137,7 @@ data              Small sample data; generated data is gitignored
 - Calculations happen in deterministic Python tools. The LLM may classify intent, choose allowlisted tools, and narrate structured evidence.
 - Validate output against a strict schema. Prefer template-first explanations with numbers injected from evidence; reject numerically inconsistent text.
 - No raw SQL generation, arbitrary code execution, or unapproved tool access.
-- Require human approval before a recommendation becomes active.
+- Require human approval before a recommendation becomes active. Store durable workflow state and reconstruct it on approval; do not rely on in-process LangGraph checkpoints for resume, and keep a failed resume from committing a partial pricing run.
 - Log model, prompt version, token usage, cost, latency, and errors.
 
 ## Testing and workflow

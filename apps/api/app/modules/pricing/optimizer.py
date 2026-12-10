@@ -8,7 +8,7 @@ assumptions.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from math import isfinite
 
@@ -50,8 +50,9 @@ class DayInput:
     existing_revenue: float
     reference_rate: float
 
-    def demand_for(self, strategy: str) -> float:
-        value = getattr(self, DEMAND_BASIS[strategy])
+    def demand_for(self, strategy: str, basis: str | None = None) -> float:
+        field = basis or DEMAND_BASIS[strategy]
+        value = getattr(self, field)
         return max(0.0, float(value))
 
 
@@ -180,12 +181,15 @@ def _explain(
     recommended_revenue: float,
     capacity_limited: bool,
     held: bool,
+    demand_basis: str | None = None,
 ) -> str:
     if day.existing_rooms >= day.capacity > 0:
         return (
             "Existing reservations fill the available rooms; no incremental demand can be priced."
         )
-    incremental_base = max(0.0, day.demand_for(settings.strategy) - day.existing_rooms)
+    incremental_base = max(
+        0.0, day.demand_for(settings.strategy, demand_basis) - day.existing_rooms
+    )
     if incremental_base <= 0:
         return (
             "No incremental demand remains beyond existing reservations; hold the reference rate."
@@ -208,17 +212,20 @@ def _explain(
     return text
 
 
-def optimize_day(day: DayInput, settings: PricingSettings) -> DayResult:
+def optimize_day(
+    day: DayInput, settings: PricingSettings, *, demand_basis: str | None = None
+) -> DayResult:
     validate_settings(settings)
+    actual_basis = demand_basis or DEMAND_BASIS[settings.strategy]
     reference = clamp_rate(day.reference_rate, settings)
-    demand_basis = day.demand_for(settings.strategy)
+    demand_value = day.demand_for(settings.strategy, actual_basis)
     baseline_rooms, baseline_incremental, _, _, _ = _simulate(
-        day, settings, reference, settings.elasticity, demand_basis
+        day, settings, reference, settings.elasticity, demand_value
     )
     baseline_revenue = day.existing_revenue + baseline_incremental
     capacity_limited = (
         baseline_rooms + day.existing_rooms >= day.capacity > 0
-        and demand_basis - day.existing_rooms >= day.capacity - day.existing_rooms
+        and demand_value - day.existing_rooms >= day.capacity - day.existing_rooms
     )
 
     best_price = reference
@@ -227,7 +234,7 @@ def optimize_day(day: DayInput, settings: PricingSettings) -> DayResult:
     best_rooms = baseline_rooms
     for price in candidate_prices(settings, reference):
         rooms, incremental, multiplier, _, _ = _simulate(
-            day, settings, price, settings.elasticity, demand_basis
+            day, settings, price, settings.elasticity, demand_value
         )
         revenue = day.existing_revenue + incremental
         if revenue > best_revenue + 1e-9:
@@ -259,7 +266,7 @@ def optimize_day(day: DayInput, settings: PricingSettings) -> DayResult:
         (day.existing_rooms + recommended_rooms) / day.capacity if day.capacity else 0.0
     )
     capacity_limited = capacity_limited or (
-        day.capacity > 0 and demand_basis - day.existing_rooms > day.capacity - day.existing_rooms
+        day.capacity > 0 and demand_value - day.existing_rooms > day.capacity - day.existing_rooms
     )
     explanation = _explain(
         day,
@@ -272,13 +279,14 @@ def optimize_day(day: DayInput, settings: PricingSettings) -> DayResult:
         recommended_revenue,
         capacity_limited,
         held,
+        actual_basis,
     )
     return DayResult(
         date=day.date,
         reference_rate=round(reference, 2),
         recommended_rate=round(recommended_price, 2),
         change_pct=round((recommended_price / reference - 1), 4) if reference else 0.0,
-        demand_basis=DEMAND_BASIS[settings.strategy],
+        demand_basis=actual_basis,
         demand_multiplier=round(recommended_multiplier, 4),
         forecast_room_nights=round(day.forecast_room_nights, 2),
         existing_rooms=round(day.existing_rooms, 2),
@@ -296,6 +304,7 @@ def _sensitivity(
     days: list[DayInput],
     results: list[DayResult],
     settings: PricingSettings,
+    demand_basis: str | None = None,
 ) -> list[dict[str, float]]:
     scenarios: list[dict[str, float]] = []
     values = sorted(
@@ -305,14 +314,14 @@ def _sensitivity(
         baseline_total = 0.0
         recommended_total = 0.0
         for day, result in zip(days, results, strict=True):
-            demand_basis = day.demand_for(settings.strategy)
+            demand_value = day.demand_for(settings.strategy, demand_basis)
             reference = clamp_rate(day.reference_rate, settings)
             baseline_rooms = min(
-                max(0.0, demand_basis - day.existing_rooms),
+                max(0.0, demand_value - day.existing_rooms),
                 max(0.0, day.capacity - day.existing_rooms),
             )
             _, incremental, _, _, _ = _simulate(
-                day, settings, result.recommended_rate, elasticity, demand_basis
+                day, settings, result.recommended_rate, elasticity, demand_value
             )
             baseline_total += day.existing_revenue + reference * baseline_rooms
             recommended_total += day.existing_revenue + incremental
@@ -327,24 +336,29 @@ def _sensitivity(
     return scenarios
 
 
-def optimize(days: list[DayInput], settings: PricingSettings) -> OptimizationResult:
+def optimize(
+    days: list[DayInput], settings: PricingSettings, *, demand_basis: str | None = None
+) -> OptimizationResult:
     """Evaluate every bounded candidate for each day and pick the best revenue."""
-
     validate_settings(settings)
     if not days:
         raise InvalidConstraintsError("At least one forecast day is required.")
 
-    results = [optimize_day(day, settings) for day in days]
+    results = [optimize_day(day, settings, demand_basis=demand_basis) for day in days]
     baseline_total = sum(item.baseline_revenue for item in results)
     recommended_total = sum(item.recommended_revenue for item in results)
     incremental_baseline = sum(
-        max(0.0, day.demand_for(settings.strategy) - day.existing_rooms) for day in days
+        max(0.0, day.demand_for(settings.strategy, demand_basis) - day.existing_rooms)
+        for day in days
     )
     if incremental_baseline > 0:
         overall_reference = (
             sum(
                 item.reference_rate
-                * max(0.0, day.demand_for(settings.strategy) - day.existing_rooms)
+                * max(
+                    0.0,
+                    day.demand_for(settings.strategy, demand_basis) - day.existing_rooms,
+                )
                 for item, day in zip(results, days, strict=True)
             )
             / incremental_baseline
@@ -372,5 +386,44 @@ def optimize(days: list[DayInput], settings: PricingSettings) -> OptimizationRes
             1 for item in results if abs(item.recommended_rate - item.reference_rate) < 0.005
         ),
         recommendations=results,
-        sensitivity=_sensitivity(days, results, settings),
+        sensitivity=_sensitivity(days, results, settings, demand_basis),
     )
+
+
+COMMON_EVALUATION_BASIS = "forecast_room_nights"
+
+
+def common_scenario_comparison(
+    days: list[DayInput], settings: PricingSettings
+) -> list[dict[str, object]]:
+    """Compare every strategy on the same forecast demand scenario.
+
+    Strategy-specific demand bases are still reported as the native view, but the
+    common comparison holds the demand base at the forecast centre so rate caps
+    and thresholds are the only differences between strategies.
+    """
+
+    validate_settings(settings)
+    if not days:
+        raise InvalidConstraintsError("At least one forecast day is required.")
+
+    rows: list[dict[str, object]] = []
+    for strategy in STRATEGIES:
+        scenario_settings = replace(settings, strategy=strategy)
+        common = optimize(days, scenario_settings, demand_basis=COMMON_EVALUATION_BASIS)
+        native = optimize(days, scenario_settings)
+        rows.append(
+            {
+                "strategy": strategy,
+                "native_demand_basis": DEMAND_BASIS[strategy],
+                "common_demand_basis": COMMON_EVALUATION_BASIS,
+                "average_recommended_rate": common.average_recommended_rate,
+                "baseline_revenue": common.baseline_revenue,
+                "recommended_revenue": common.recommended_revenue,
+                "revenue_change": common.revenue_change,
+                "revenue_change_pct": common.revenue_change_pct,
+                "held_days": common.held_days,
+                "native_revenue_change_pct": native.revenue_change_pct,
+            }
+        )
+    return rows

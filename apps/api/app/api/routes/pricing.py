@@ -15,6 +15,7 @@ from app.modules.pricing.schemas import (
     PricingConfigUpdate,
     PricingGenerateRequest,
     PricingResponse,
+    PricingScenarioResponse,
 )
 
 router = APIRouter(prefix="/hotels/{hotel_id}/pricing", tags=["pricing"])
@@ -29,6 +30,23 @@ def get_pricing(
 ) -> PricingResponse:
     hotel = hotel_service.get_hotel(session, hotel_id)
     return service.recommendation(session, hotel, user.id, horizon_days)
+
+
+@router.get(
+    "/scenarios",
+    response_model=PricingScenarioResponse,
+    summary="Compare pricing strategies on a common demand scenario",
+)
+def pricing_scenarios(
+    hotel_id: uuid.UUID,
+    user: CurrentUser,
+    session: TenantDb,
+    horizon_days: int = Query(default=30, ge=7, le=90),
+) -> PricingScenarioResponse:
+    hotel = hotel_service.get_hotel(session, hotel_id)
+    return service.simulate_scenarios(
+        session, hotel, user.id, hotel_today(hotel.timezone), horizon_days
+    )
 
 
 @router.put("/config", response_model=PricingConfigResponse, summary="Save pricing constraints")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -168,6 +168,103 @@ def test_sensitivity_varies_elasticity_but_holds_the_plan():
 
     assert [row["elasticity"] for row in result.sensitivity] == [0.5, 1.0, 1.5]
     assert len({row["baseline_revenue"] for row in result.sensitivity}) == 1
+
+
+def test_common_scenario_comparison_holds_forecast_demand_fixed():
+    from app.modules.pricing.optimizer import common_scenario_comparison
+
+    day = _day(
+        forecast_room_nights=100.0,
+        lower_bound=60.0,
+        upper_bound=140.0,
+        capacity=200.0,
+        existing_rooms=0.0,
+        existing_revenue=0.0,
+    )
+
+    rows = common_scenario_comparison([day], _settings(elasticity=0.0, max_change_pct=20.0))
+
+    assert [row["strategy"] for row in rows] == ["conservative", "balanced", "aggressive"]
+    assert {row["common_demand_basis"] for row in rows} == {"forecast_room_nights"}
+    assert {row["native_demand_basis"] for row in rows} == {
+        "lower_bound",
+        "forecast_room_nights",
+        "upper_bound",
+    }
+    # Under a common demand base the strategies differ only by their change cap,
+    # so revenue cannot decrease as the cap widens.
+    revenues = [row["recommended_revenue"] for row in rows]
+    assert revenues[0] <= revenues[1] <= revenues[2]
+
+
+def test_forecast_coverage_rejects_past_only_forecast(monkeypatch):
+    as_of = date(2026, 2, 10)
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        version=1,
+        created_at=datetime(2026, 2, 1, tzinfo=UTC),
+        training_cutoff=date(2026, 1, 31),
+        predictions={
+            "forecast": [
+                {"date": "2026-02-07", "forecast_room_nights": 10},
+                {"date": "2026-02-08", "forecast_room_nights": 11},
+            ]
+        },
+    )
+    hotel = SimpleNamespace(id=uuid.uuid4())
+
+    with pytest.raises(AppError) as error:
+        pricing_service._latest_forecast(_Session(value=run), hotel, as_of, 7)
+
+    assert error.value.code == "forecast_horizon_unavailable"
+    assert "current local date" in error.value.message
+
+
+def test_forecast_coverage_rejects_incomplete_future_horizon(monkeypatch):
+    as_of = date(2026, 2, 10)
+    points = [{"date": (as_of + timedelta(days=offset)).isoformat()} for offset in range(3)]
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        version=1,
+        created_at=datetime(2026, 2, 1, tzinfo=UTC),
+        training_cutoff=date(2026, 1, 31),
+        predictions={"forecast": points},
+    )
+    hotel = SimpleNamespace(id=uuid.uuid4())
+
+    with pytest.raises(AppError) as error:
+        pricing_service._latest_forecast(_Session(value=run), hotel, as_of, 7)
+
+    assert error.value.code == "forecast_horizon_unavailable"
+    assert "full requested horizon" in error.value.message
+
+
+def test_forecast_coverage_aligns_to_local_current_date(monkeypatch):
+    as_of = date(2026, 2, 10)
+    points = [
+        {
+            "date": (as_of + timedelta(days=offset)).isoformat(),
+            "forecast_room_nights": 50 + offset,
+        }
+        for offset in range(7)
+    ]
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        version=3,
+        created_at=datetime(2026, 2, 1, tzinfo=UTC),
+        training_cutoff=date(2026, 1, 31),
+        predictions={"forecast": points},
+    )
+    monkeypatch.setattr(pricing_service, "freshness", lambda *args, **kwargs: (False, None))
+
+    _run, covered, stale, reason = pricing_service._latest_forecast(
+        _Session(value=run), SimpleNamespace(id=uuid.uuid4()), as_of, 7
+    )
+
+    assert stale is False and reason is None
+    assert [point["date"] for point in covered] == [
+        (as_of + timedelta(days=offset)).isoformat() for offset in range(7)
+    ]
 
 
 def test_generation_requires_owner_or_admin(monkeypatch):

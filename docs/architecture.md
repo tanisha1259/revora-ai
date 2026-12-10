@@ -1,6 +1,6 @@
 # Revora AI — Architecture
 
-Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, cancellation prediction, and constrained pricing optimization are implemented.
+Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, cancellation prediction, constrained pricing optimization, and the M7 agentic revenue assistant are implemented.
 Last updated: 2026-12-08.
 
 ## 1. Product scope
@@ -49,9 +49,10 @@ Current backend modules:
 - `modules/forecasting/` — leakage-safe daily demand features, LightGBM training, recursive forecasts, run persistence
 - `modules/cancellations/` — booking-time feature engineering, classification, calibration, future-booking risk scoring
 - `modules/pricing/` — framework-independent constrained optimizer, revenue simulation, configuration and versioned run persistence
+- `modules/agent/` — framework-independent LangGraph workflow, allowlisted tools, OpenAI-compatible adapter, conversations, durable state, and approvals
 - `modules/ml/` — shared model-run locking, freshness checks, and artifact persistence
 - `modules/system/` — health, version, readiness
-- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, analytics, forecasting, cancellations, and pricing
+- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, analytics, forecasting, cancellations, pricing, and the agent
 - `api/deps.py` — verified-user and RLS-scoped session dependencies
 
 Create a module only when it contains working code and tests. Do not import FastAPI into future ML or agent modules.
@@ -95,8 +96,15 @@ Supabase Auth owns credentials and sessions. The Next.js app uses `@supabase/ssr
 | `GET /hotels/{id}/pricing` | Saved constraints and the latest recommendation run for a 7/14/30/90-day horizon |
 | `PUT /hotels/{id}/pricing/config` | Owner/admin saves pricing constraints |
 | `POST /hotels/{id}/pricing/recommendations` | Owner/admin generates a deterministic, capacity-constrained run |
+| `GET /hotels/{id}/pricing/scenarios` | Compares strategies on a common forecast-centre demand base |
+| `GET /hotels/{id}/agent/status` | Provider status and the guided-versus-LLM mode |
+| `GET /hotels/{id}/agent/conversations` | Lists the caller's conversations for the hotel |
+| `GET /hotels/{id}/agent/conversations/{conversation_id}` | Messages, evidence, tool runs, and approval history |
+| `POST /hotels/{id}/agent/query` | Runs the bounded workflow and returns a grounded answer or proposal |
+| `GET /hotels/{id}/agent/approvals` | Recent approval history |
+| `POST /hotels/{id}/agent/approvals/{approval_id}/decision` | Owner/admin approves or rejects a proposed pricing generation |
 
-The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Overview, Hotels, hotel detail, Analytics, Forecasting, Cancellation Risk, and Pricing are functional; AI Insights renders an explicit planned state rather than invented metrics.
+The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Overview, Hotels, hotel detail, Analytics, Forecasting, Cancellation Risk, Pricing, and AI Insights are functional; AI Insights shows the assistant's provider mode and never invents metrics.
 
 ### Database roles
 
@@ -128,7 +136,10 @@ Policy summary:
 - `bookings`: members read; owners/admins/analysts insert only when the hotel and import belong to the same organization. Imports and bookings are never updated in place. Owners/admins can delete only bookings whose import is a `synthetic_sample`.
 - `demand_model_runs`, `cancellation_model_runs`: members read; owners/admins insert with `trained_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store metrics, feature schema, predictions, provenance, and an artifact path.
 - `pricing_configs`: members read; owners/admins insert/update with `updated_by = app.current_user_id()` and a hotel in the same organization. One row per hotel.
-- `pricing_recommendation_runs`: members read; owners/admins insert with `created_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store constraints, provenance, summary, daily recommendations, sensitivity, assumptions, warnings, and data labels.
+- `pricing_recommendation_runs`: members read; owners/admins insert with `created_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store constraints, provenance, summary, daily recommendations, sensitivity, common-scenario comparison, assumptions, warnings, and data labels.
+- `agent_conversations`, `agent_messages`, `agent_runs`: members read their own conversations and insert messages/runs scoped to a hotel and conversation in the same organization; messages and tool results are treated as untrusted display data.
+- `agent_workflow_states`: durable per-run LangGraph state for approval resume, with updates limited to `stage` and `state`.
+- `agent_approvals`: members read; proposals persist the exact action and immutable parameter hash. Only status, decider, decision time, executed run, result, and error columns are updatable; the runtime role cannot rewrite the approved parameters.
 - Deletion blocks self-removal and admin removal of owners/admins.
 - A `BEFORE DELETE OR UPDATE` trigger blocks `revora_app` from removing the last owner, serializing per organization with an advisory lock. Violations raise `23514`. Privileged roles and `auth.users` cascades are exempt; ownership transfer is not implemented yet.
 
@@ -191,14 +202,14 @@ Existing confirmed reservations are never repriced; only incremental demand is p
 
 Leakage prevention: split by time, use only information available at the prediction origin, fit preprocessing on training data only, and never use future ADR, inventory, or cancellation outcomes.
 
-LangGraph is the workflow skeleton:
+LangGraph is the bounded assistant workflow:
 
 ```text
-parse_request → load_context → diagnose → propose_candidates
-→ validate_guardrails → explain → await_human_approval → persist_and_audit
+load_context → plan_tools → execute_tools → (follow-up or synthesize)
+→ propose_action (optional) → await_human_approval → execute_action → persist
 ```
 
-Tools are typed and allowlisted. The LLM may classify intent, choose tools, and narrate structured evidence; it never invents numbers, generates SQL, or executes arbitrary code. Persist pending recommendations before the approval interrupt. Approval is required before activation. If the LLM is unavailable, use deterministic diagnosis and template explanations. Log model, prompt version, tokens, cost, latency, and errors.
+The graph runs in-request. Interactive runs use LangGraph's in-process `InMemorySaver` with an allowlist-only serializer, so native checkpoints are **not** durable across process restarts. Durable resume is application-level: `agent_workflow_states` stores the structured `AgentState`, and on approval the service reconstructs that state, builds a fresh non-interactive graph, and executes the immutable approved parameters. Native LangGraph checkpoint restoration is therefore not relied on for approvals. Tools are typed and allowlisted, and they reuse existing analytics, forecasting, cancellation, and pricing services instead of duplicating HTTP calls. The LLM may classify intent, choose tools, and narrate structured evidence; it never invents numbers, generates SQL, or executes arbitrary code. Numeric claims are checked against tool evidence before display. Read-only analysis needs no approval; pricing generation is first stored as a pending proposal and resumes only after an owner or admin approves, revalidating authorization, model freshness, and constraints. Approvals bind an immutable parameter hash and cannot be replayed. Resume runs inside a savepoint so a failed workflow cannot commit a partial pricing run. If no OpenAI-compatible provider is configured, the deterministic guided mode runs and is labelled as not LLM-powered. Logs store model, prompt version, token usage, and latency; prompts exclude secrets, booking-level identifiers, and guest PII.
 
 ## 7. API and deployment
 
@@ -232,6 +243,6 @@ Deployment: Vercel (web), Render (API, plus worker when needed), Supabase (datab
 
 ## 9. Current boundaries (M1–M3)
 
-Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, constrained deterministic pricing recommendations with versioned runs, stored model versions, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
+Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run/agent tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, constrained deterministic pricing recommendations with versioned runs and common-scenario comparison, the LangGraph revenue assistant with allowlisted tools, evidence citations, deterministic guided fallback, durable conversations, and owner/admin-approved pricing generation, stored model versions, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
 
-Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, automatic rate pushing, LangGraph, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, cancellation probabilities are historical estimates rather than guest intent or financial guarantees, and pricing uplift is a simulation assumption rather than validated causal impact.
+Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, automatic rate pushing, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, cancellation probabilities are historical estimates rather than guest intent or financial guarantees, and pricing uplift is a simulation assumption rather than validated causal impact. The assistant never modifies external rates and executes only the single approved pricing-generation action.

@@ -29,7 +29,7 @@ const navigation = [
     soon: false,
   },
   { label: "Pricing", href: "/dashboard/pricing", icon: PricingIcon, soon: false },
-  { label: "AI Insights", href: "/dashboard/ai-insights", icon: AgentIcon, soon: true },
+  { label: "AI Insights", href: "/dashboard/ai-insights", icon: AgentIcon, soon: false },
 ];
 
 function initials(name: string | null | undefined, email: string | null | undefined) {

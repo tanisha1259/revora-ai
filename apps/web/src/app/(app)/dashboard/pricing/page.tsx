@@ -448,6 +448,70 @@ function PricingContent({
         ) : null}
       </section>
 
+      {data.scenarios.length ? (
+        <section className="overflow-hidden rounded-lg border border-line bg-surface">
+          <div className="border-b border-line px-5 py-4">
+            <h2 className="text-sm font-semibold text-ink">
+              Strategy comparison · common demand scenario
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Every strategy is re-evaluated on the same forecast-centre demand base, so the
+              differences reflect rate caps and thresholds rather than different demand
+              assumptions. The native basis each strategy would use is shown alongside.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="bg-canvas text-xs uppercase tracking-wide text-muted">
+                <tr>
+                  <th className="px-5 py-2.5 font-medium">Strategy</th>
+                  <th className="px-5 py-2.5 font-medium">Demand basis</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Average rate</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Baseline</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Recommended</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Change</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Native view</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.scenarios.map((row) => (
+                  <tr key={row.strategy}>
+                    <td className="px-5 py-3 font-medium capitalize text-ink">{row.strategy}</td>
+                    <td className="px-5 py-3 text-xs text-muted">
+                      Native {demandBasisLabel(row.native_demand_basis)} · common{" "}
+                      {demandBasisLabel(row.common_demand_basis)}
+                    </td>
+                    <td className="tabular px-5 py-3 text-right text-ink">
+                      {formatMoneyExact(row.average_recommended_rate, data.hotel.currency)}
+                    </td>
+                    <td className="tabular px-5 py-3 text-right text-muted">
+                      {formatCurrency(row.baseline_revenue, data.hotel.currency)}
+                    </td>
+                    <td className="tabular px-5 py-3 text-right text-ink">
+                      {formatCurrency(row.recommended_revenue, data.hotel.currency)}
+                    </td>
+                    <td
+                      className={`tabular px-5 py-3 text-right ${
+                        row.revenue_change >= 0 ? "text-primary" : "text-warning"
+                      }`}
+                    >
+                      {formatPercent(row.revenue_change_pct)}
+                    </td>
+                    <td className="tabular px-5 py-3 text-right text-xs text-muted">
+                      {formatPercent(row.native_revenue_change_pct)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="border-t border-line bg-canvas px-5 py-3 text-xs text-muted">
+            {data.scenarios[0]?.held_days ?? 0} day(s) held at the reference rate. This comparison
+            is an explicit simulation assumption, not a guaranteed uplift.
+          </div>
+        </section>
+      ) : null}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="overflow-hidden rounded-lg border border-line bg-surface">
           <div className="border-b border-line px-5 py-4">
@@ -504,6 +568,19 @@ function PricingContent({
       </div>
     </>
   );
+}
+
+function demandBasisLabel(basis: string): string {
+  switch (basis) {
+    case "lower_bound":
+      return "lower bound";
+    case "upper_bound":
+      return "upper bound";
+    case "forecast_room_nights":
+      return "forecast centre";
+    default:
+      return basis.replace(/_/g, " ");
+  }
 }
 
 function Warnings({ items }: { items: string[] }) {

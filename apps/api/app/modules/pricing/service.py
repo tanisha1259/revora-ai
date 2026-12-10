@@ -22,6 +22,7 @@ from app.modules.pricing.optimizer import DayInput as OptimizerDay
 from app.modules.pricing.optimizer import (
     InvalidConstraintsError,
     PricingSettings,
+    common_scenario_comparison,
     optimize,
     validate_settings,
 )
@@ -33,6 +34,8 @@ from app.modules.pricing.schemas import (
     PricingRecommendation,
     PricingResponse,
     PricingRunSummary,
+    PricingScenario,
+    PricingScenarioResponse,
     PricingSensitivityPoint,
     PricingSummary,
 )
@@ -66,6 +69,25 @@ ASSUMPTIONS = [
     "Simulated revenue is illustrative and is not a guarantee of realized or incremental revenue.",
     "Recommendations are advisory and are never applied to a channel manager automatically.",
 ]
+
+STRATEGY_ASSUMPTIONS = {
+    "conservative": (
+        "The conservative strategy prices against the forecast lower bound and applies half of "
+        "the configured maximum daily change."
+    ),
+    "balanced": (
+        "The balanced strategy prices against the forecast centre and allows the full configured "
+        "maximum daily change."
+    ),
+    "aggressive": (
+        "The aggressive strategy prices against the forecast upper bound and allows the full "
+        "configured maximum daily change."
+    ),
+}
+
+
+def strategy_assumption(strategy: str) -> str:
+    return STRATEGY_ASSUMPTIONS.get(strategy, STRATEGY_ASSUMPTIONS["balanced"])
 
 
 def _data_labels(session: Session, hotel: Hotel) -> list[str]:
@@ -405,14 +427,37 @@ def _latest_forecast(
         )
 
     stored = run.predictions or {}
-    points = list(stored.get("forecast", []))[:horizon]
-    if len(points) < horizon:
+    stored_points = list(stored.get("forecast", []))
+    by_date: dict[date, dict[str, object]] = {}
+    for point in stored_points:
+        try:
+            point_date = date.fromisoformat(str(point["date"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if point_date >= as_of:
+            by_date[point_date] = point
+
+    if as_of not in by_date:
         raise AppError(
-            "The latest demand forecast does not cover the requested horizon; "
-            "retrain the forecast first.",
+            "The latest demand forecast does not cover the hotel's current local date. "
+            "Retrain the forecast before pricing.",
             code="forecast_horizon_unavailable",
             status_code=422,
         )
+
+    points: list[dict[str, object]] = []
+    for offset in range(horizon):
+        expected = as_of + timedelta(days=offset)
+        point = by_date.get(expected)
+        if point is None:
+            raise AppError(
+                "The latest demand forecast does not cover the full requested horizon "
+                "from the hotel's current local date. Retrain the forecast first.",
+                code="forecast_horizon_unavailable",
+                status_code=422,
+            )
+        points.append(point)
+
     stale, reason = freshness(session, hotel.id, run.created_at, run.training_cutoff, as_of)
     return run, points, stale, reason
 
@@ -431,8 +476,20 @@ def _build_days(
     for index, point in enumerate(points):
         try:
             day = date.fromisoformat(str(point["date"]))
-        except (KeyError, TypeError, ValueError):
-            day = as_of + timedelta(days=index)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AppError(
+                "The latest demand forecast contains an invalid day and cannot be priced. "
+                "Retrain the forecast first.",
+                code="forecast_horizon_unavailable",
+                status_code=422,
+            ) from exc
+        if day != as_of + timedelta(days=index):
+            raise AppError(
+                "The latest demand forecast days are not aligned with the hotel's local date. "
+                "Retrain the forecast first.",
+                code="forecast_horizon_unavailable",
+                status_code=422,
+            )
         reference = weekday_rates.get(day.weekday(), 0.0)
         reference = min(max(float(reference), settings.min_rate), settings.max_rate)
         days.append(
@@ -599,6 +656,9 @@ def _response_for_run(
         recommendations=[
             PricingRecommendation.model_validate(item) for item in run.recommendations
         ],
+        scenarios=[
+            PricingScenario.model_validate(item) for item in (getattr(run, "scenarios", None) or [])
+        ],
         sensitivity=[PricingSensitivityPoint.model_validate(item) for item in run.sensitivity],
         assumptions=list(run.assumptions),
         warnings=list(run.warnings),
@@ -642,6 +702,8 @@ def generate(
     profile_id: uuid.UUID,
     as_of: date,
     payload: PricingGenerateRequest,
+    *,
+    persist_config: bool = True,
 ) -> PricingResponse:
     role = hotel_service.require_management(session, hotel.organization_id, profile_id)
     settings = _validated_settings(payload.constraints)
@@ -656,10 +718,15 @@ def generate(
     days = _build_days(hotel, points, as_of, weekday_rates, existing, settings)
     try:
         result = optimize(days, settings)
+        scenarios = common_scenario_comparison(days, settings)
     except InvalidConstraintsError as exc:
         raise AppError(str(exc), code="invalid_constraints", status_code=422) from exc
 
-    config = _persist_config(session, hotel, profile_id, payload.constraints)
+    config = (
+        _persist_config(session, hotel, profile_id, payload.constraints)
+        if persist_config
+        else _latest_config(session, hotel)
+    )
     data_labels = _data_labels(session, hotel)
     warnings = _warnings(
         hotel, forecast_stale, forecast_reason, cancellation, days, result, data_labels
@@ -732,8 +799,9 @@ def generate(
                 }
                 for item in result.recommendations
             ],
+            scenarios=scenarios,
             sensitivity=result.sensitivity,
-            assumptions=ASSUMPTIONS,
+            assumptions=[*ASSUMPTIONS, strategy_assumption(settings.strategy)],
             warnings=warnings,
             data_labels=data_labels,
         )
@@ -742,3 +810,112 @@ def generate(
         select(PricingRecommendationRun).where(PricingRecommendationRun.id == run_id)
     ).scalar_one()
     return _response_for_run(hotel, config, role, run, data_labels)
+
+
+def simulate_scenarios(
+    session: Session,
+    hotel: Hotel,
+    profile_id: uuid.UUID,
+    as_of: date,
+    horizon: int,
+    constraints: PricingConstraints | None = None,
+) -> PricingScenarioResponse:
+    """Read-only common-scenario comparison; never persists a recommendation run."""
+
+    hotel_service.require_member(session, hotel.organization_id, profile_id)
+    if horizon not in ALLOWED_HORIZONS:
+        raise AppError(
+            "Pricing horizons are limited to 7, 14, 30, or 90 days.",
+            code="invalid_horizon",
+            status_code=422,
+        )
+    config = _latest_config(session, hotel)
+    effective = constraints or (
+        _constraints_from_config(config) if config is not None else DEFAULT_CONSTRAINTS
+    )
+    settings = _validated_settings(effective)
+
+    forecast_run, points, forecast_stale, forecast_reason = _latest_forecast(
+        session, hotel, as_of, horizon
+    )
+    cancellation = _cancellation_context(session, hotel, as_of)
+    overall_reference, weekday_rates, history_nights = _reference_profile(session, hotel, as_of)
+    existing = _existing_reservations(session, hotel, as_of, horizon, cancellation)
+    days = _build_days(hotel, points, as_of, weekday_rates, existing, settings)
+    try:
+        scenarios = common_scenario_comparison(days, settings)
+    except InvalidConstraintsError as exc:
+        raise AppError(str(exc), code="invalid_constraints", status_code=422) from exc
+
+    provenance = _provenance(
+        forecast_run,
+        forecast_stale,
+        forecast_reason,
+        cancellation,
+        overall_reference,
+        history_nights,
+        weekday_rates,
+        existing,
+    )
+    data_labels = _data_labels(session, hotel)
+    warnings = _warnings(
+        hotel, forecast_stale, forecast_reason, cancellation, days, object(), data_labels
+    )
+    warnings.append(
+        "Common-scenario comparison holds the forecast-centre demand base fixed so strategy "
+        "differences reflect rate caps and thresholds, not different demand assumptions."
+    )
+    return PricingScenarioResponse(
+        hotel=_hotel_summary(hotel),
+        horizon_days=horizon,
+        strategy=settings.strategy,
+        scenarios=[PricingScenario.model_validate(row) for row in scenarios],
+        model=_model_info(provenance),
+        assumptions=[
+            *ASSUMPTIONS,
+            strategy_assumption(settings.strategy),
+            "Each strategy is also shown with its native demand basis for disclosure.",
+        ],
+        warnings=warnings,
+        data_labels=data_labels,
+    )
+
+
+def config_snapshot(session: Session, hotel: Hotel, profile_id: uuid.UUID) -> dict[str, object]:
+    """Return the current constraint snapshot used to bind an approval."""
+
+    hotel_service.require_member(session, hotel.organization_id, profile_id)
+    config = _latest_config(session, hotel)
+    constraints = _constraints_from_config(config) if config is not None else DEFAULT_CONSTRAINTS
+    return {
+        "constraints": constraints.model_dump(mode="json"),
+        "persisted": config is not None,
+    }
+
+
+def assert_generate_ready(
+    session: Session,
+    hotel: Hotel,
+    profile_id: uuid.UUID,
+    as_of: date,
+    horizon: int,
+    constraints: PricingConstraints,
+) -> None:
+    """Revalidate authorization, constraints, and forecast coverage on resume."""
+
+    hotel_service.require_management(session, hotel.organization_id, profile_id)
+    if horizon not in ALLOWED_HORIZONS:
+        raise AppError(
+            "Pricing horizons are limited to 7, 14, 30, or 90 days.",
+            code="invalid_horizon",
+            status_code=422,
+        )
+    _validated_settings(constraints)
+    _forecast_run, _points, stale, reason = _latest_forecast(session, hotel, as_of, horizon)
+    if stale:
+        raise AppError(
+            "The demand forecast changed or became stale after approval. "
+            "Regenerate the proposal before approving it.",
+            code="forecast_stale",
+            status_code=409,
+        )
