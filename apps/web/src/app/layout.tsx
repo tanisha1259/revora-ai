@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Revora AI — Hotel Revenue Intelligence",
+    default: "Revora AI - Hotel Revenue Intelligence",
     template: "%s · Revora AI",
   },
   description:
