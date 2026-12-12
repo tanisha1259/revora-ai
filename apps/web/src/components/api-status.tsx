@@ -87,7 +87,7 @@ export function ApiStatus() {
               {state === "online"
                 ? `Revora API v${version ?? "0.1.0"}`
                 : state === "offline"
-                  ? "Start the FastAPI service to connect."
+                  ? "The API is starting or temporarily unavailable. Retry shortly."
                   : "Contacting the configured API base URL."}
             </p>
           </div>

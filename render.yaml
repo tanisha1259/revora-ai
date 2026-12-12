@@ -1,0 +1,77 @@
+# Render Blueprint for the Revora AI FastAPI service.
+# The frontend is deployed separately on Vercel; see README.md.
+services:
+  - type: web
+    name: revora-ai-api
+    runtime: python
+    plan: free
+    rootDir: apps/api
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    # Keep one worker: the free instance is memory-constrained and rate limits
+    # are process-local. Render supplies PORT; the service must bind 0.0.0.0.
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips=*"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: REVORA_ENVIRONMENT
+        value: production
+      - key: REVORA_LOG_LEVEL
+        value: INFO
+      # Exact deployed Vercel origin(s), JSON array. Never use "*".
+      # Example: ["https://revora.vercel.app"]
+      - key: REVORA_CORS_ORIGINS
+        sync: false
+      - key: REVORA_SUPABASE_URL
+        sync: false
+      - key: REVORA_SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      # Runtime Session Pooler URL for the least-privilege revora_runtime role.
+      - key: REVORA_DATABASE_URL
+        sync: false
+      - key: REVORA_DATABASE_LOGIN_ROLE
+        value: revora_runtime
+      - key: REVORA_DATABASE_RUNTIME_ROLE
+        value: revora_app
+      - key: REVORA_DATABASE_SSLMODE
+        value: require
+      - key: REVORA_DATABASE_CONNECT_TIMEOUT_SECONDS
+        value: "10"
+      # Small pool for the Supabase free tier and one Render worker.
+      - key: REVORA_DATABASE_POOL_SIZE
+        value: "2"
+      - key: REVORA_DATABASE_MAX_OVERFLOW
+        value: "1"
+      - key: REVORA_DATABASE_POOL_TIMEOUT_SECONDS
+        value: "10"
+      - key: REVORA_DATABASE_POOL_RECYCLE_SECONDS
+        value: "1800"
+      # Ephemeral free-tier disk. Database model runs and predictions are the
+      # serving source of truth; joblib artifacts are provenance only.
+      - key: REVORA_MODEL_ARTIFACT_DIR
+        value: var/model-artifacts
+      - key: REVORA_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: REVORA_INTEGRATION_RATE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: REVORA_AGENT_RATE_LIMIT_PER_MINUTE
+        value: "30"
+      - key: REVORA_MODEL_RATE_LIMIT_PER_MINUTE
+        value: "10"
+      - key: REVORA_PRICING_RATE_LIMIT_PER_MINUTE
+        value: "20"
+      # Optional Groq/OpenAI-compatible adapter. Without these the assistant
+      # uses the deterministic guided fallback. Keep the key server-side.
+      - key: REVORA_AGENT_LLM_API_KEY
+        sync: false
+      - key: REVORA_AGENT_LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: REVORA_AGENT_LLM_MODEL
+        sync: false
+      - key: REVORA_AGENT_LLM_TIMEOUT_SECONDS
+        value: "20"
+      - key: REVORA_AGENT_LLM_MAX_TOKENS
+        value: "700"
+      - key: REVORA_AGENT_LLM_TEMPERATURE
+        value: "0.1"

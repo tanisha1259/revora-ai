@@ -676,6 +676,85 @@ export class ApiError extends Error {
   }
 }
 
+const configuredTimeout = Number(process.env.NEXT_PUBLIC_API_TIMEOUT_MS ?? "180000");
+const API_REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout)
+  ? Math.min(Math.max(configuredTimeout, 10_000), 300_000)
+  : 180000;
+const GET_RETRY_DELAYS_MS = [800, 2400];
+
+function retryableStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+async function apiErrorFrom(response: Response): Promise<ApiError> {
+  let message = "The request could not be completed.";
+  let code = "request_failed";
+  try {
+    const body = (await response.json()) as {
+      error?: { message?: string; code?: string };
+    };
+    message = body.error?.message ?? message;
+    code = body.error?.code ?? code;
+  } catch {
+    // Keep the generic message for non-JSON failures.
+  }
+  return new ApiError(message, code, response.status);
+}
+
+async function requestOnce<T>(
+  path: string,
+  accessToken: string,
+  init: RequestInit,
+): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      cache: "no-store",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...(typeof init.body === "string" ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+
+    if (!response.ok) {
+      throw await apiErrorFrom(response);
+    }
+
+    return (await response.json()) as T;
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      throw caught;
+    }
+    if (
+      typeof caught === "object" &&
+      caught !== null &&
+      "name" in caught &&
+      caught.name === "AbortError"
+    ) {
+      throw new ApiError(
+        "The API took too long to respond. Try again in a moment.",
+        "api_timeout",
+        504,
+      );
+    }
+    throw new ApiError(
+      "The API is starting or temporarily unavailable. Retry in a moment.",
+      "api_unavailable",
+      503,
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
 export async function fetchApiHealth(signal?: AbortSignal): Promise<ApiHealth> {
   const response = await fetch(`${API_BASE_URL}/health`, {
     cache: "no-store",
@@ -694,32 +773,30 @@ async function apiFetch<T>(
   accessToken: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    cache: "no-store",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      ...(typeof init.body === "string" ? { "Content-Type": "application/json" } : {}),
-      ...init.headers,
-    },
-  });
+  const method = (init.method ?? "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
+  const attempts = canRetry ? GET_RETRY_DELAYS_MS.length + 1 : 1;
 
-  if (!response.ok) {
-    let message = "The request could not be completed.";
-    let code = "request_failed";
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const body = (await response.json()) as {
-        error?: { message?: string; code?: string };
-      };
-      message = body.error?.message ?? message;
-      code = body.error?.code ?? code;
-    } catch {
-      // Keep the generic message for non-JSON failures.
+      return await requestOnce<T>(path, accessToken, init);
+    } catch (caught) {
+      const retryable =
+        caught instanceof ApiError &&
+        caught.code !== "api_timeout" &&
+        retryableStatus(caught.status);
+      if (!canRetry || !retryable || attempt >= GET_RETRY_DELAYS_MS.length) {
+        throw caught;
+      }
+      await sleep(GET_RETRY_DELAYS_MS[attempt]);
     }
-    throw new ApiError(message, code, response.status);
   }
 
-  return (await response.json()) as T;
+  throw new ApiError(
+    "The API is starting or temporarily unavailable. Retry in a moment.",
+    "api_unavailable",
+    503,
+  );
 }
 
 export function fetchMe(accessToken: string): Promise<MeResponse> {

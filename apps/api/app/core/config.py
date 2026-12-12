@@ -1,9 +1,13 @@
 import re
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Any, Literal, Self
+from urllib.parse import urlparse
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LOCAL_CORS_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+PRODUCTION_TLS_MODES = {"require", "verify-ca", "verify-full"}
 
 
 def normalize_database_url(value: str) -> str:
@@ -122,6 +126,71 @@ class Settings(BaseSettings):
     def validate_role_name(cls, value: str) -> str:
         return _validate_role_identifier(value)
 
+    @model_validator(mode="after")
+    def validate_production_configuration(self) -> Self:
+        """Fail fast on unsafe or incomplete production configuration.
+
+        Development and test settings stay permissive so unit tests can run
+        without cloud credentials. Production requires an explicit HTTPS
+        frontend origin, a runtime database URL, JWT verification material, and
+        TLS to the database. Error messages name variables only.
+        """
+
+        if self.environment != "production":
+            return self
+
+        missing: list[str] = []
+        if not self.database_configured:
+            missing.append("REVORA_DATABASE_URL")
+        if not self.supabase_auth_configured:
+            missing.append("REVORA_SUPABASE_URL or a JWKS/secret plus REVORA_SUPABASE_JWT_ISSUER")
+        if not self.cors_origins:
+            missing.append("REVORA_CORS_ORIGINS")
+        if missing:
+            raise ValueError("Production configuration is incomplete: " + ", ".join(missing))
+
+        if self.database_sslmode not in PRODUCTION_TLS_MODES:
+            raise ValueError(
+                "Production database connections require TLS; set "
+                "REVORA_DATABASE_SSLMODE to require, verify-ca, or verify-full."
+            )
+
+        for origin in self.cors_origins:
+            parsed = urlparse(origin)
+            host = (parsed.hostname or "").lower()
+            if (
+                parsed.scheme != "https"
+                or not host
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+                or parsed.username
+                or parsed.password
+            ):
+                raise ValueError(
+                    "Production CORS origins must be explicit HTTPS origins without "
+                    "paths, credentials, queries, or fragments."
+                )
+            if host in LOCAL_CORS_HOSTS or host.endswith(".localhost"):
+                raise ValueError(
+                    "Production CORS origins must not point to local development hosts."
+                )
+
+        if self.supabase_url and not self.supabase_url.startswith("https://"):
+            raise ValueError("REVORA_SUPABASE_URL must use HTTPS in production.")
+        if self.resolved_supabase_issuer and not self.resolved_supabase_issuer.startswith(
+            "https://"
+        ):
+            raise ValueError("The Supabase JWT issuer must use HTTPS in production.")
+        if self.resolved_supabase_jwks_url and not self.resolved_supabase_jwks_url.startswith(
+            "https://"
+        ):
+            raise ValueError("The Supabase JWKS URL must use HTTPS in production.")
+        if self.agent_llm_configured and not self.agent_llm_base_url.startswith("https://"):
+            raise ValueError("REVORA_AGENT_LLM_BASE_URL must use HTTPS in production.")
+
+        return self
+
     def get_database_url(self) -> str | None:
         return self.database_url.get_secret_value() if self.database_url else None
 
@@ -166,7 +235,10 @@ class Settings(BaseSettings):
 
     @property
     def supabase_auth_configured(self) -> bool:
-        return bool(self.get_supabase_jwt_secret() or self.resolved_supabase_jwks_url)
+        return bool(
+            (self.get_supabase_jwt_secret() or self.resolved_supabase_jwks_url)
+            and self.resolved_supabase_issuer
+        )
 
     @property
     def database_configured(self) -> bool:

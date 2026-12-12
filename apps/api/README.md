@@ -121,3 +121,9 @@ REVORA_CORS_ORIGINS=["http://localhost:3000","http://localhost:3001"]
 ```
 
 Production must use the exact deployed frontend origin. Wildcards are rejected.
+
+## Production deployment
+
+The repository-root `render.yaml` defines the Render API service: Python 3.11, one Uvicorn worker, `0.0.0.0:$PORT`, and a `/health` liveness check. `REVORA_ENVIRONMENT=production` validates the runtime database URL, TLS, JWT issuer/keys, and an exact HTTPS CORS origin at startup, and fails closed on unsafe values. Do not set `REVORA_MIGRATION_DATABASE_URL` here.
+
+Model runs, metrics, provenance, timestamps, and predictions are persisted in PostgreSQL and serve requests after a restart. Joblib files under `REVORA_MODEL_ARTIFACT_DIR` are provenance artifacts only; a persistent disk is not required. See the root `README.md` for the full deployment order, Vercel settings, Supabase Auth URLs, smoke tests, and rollback.

@@ -43,3 +43,9 @@ npm run lint
 npm run typecheck
 npm run build
 ```
+
+## Production deployment
+
+Deploy from `apps/web` on Vercel with Node.js 22 (`.nvmrc`) and the repository-root npm workspace. Set `NEXT_PUBLIC_API_BASE_URL` to the deployed API URL, plus the Supabase URL and publishable key. `NEXT_PUBLIC_API_TIMEOUT_MS` defaults to `180000` and is bounded between 10 seconds and 5 minutes.
+
+The client retries safe `GET` requests during cold starts and shows a retryable error when the API is unavailable. The public `/demo` route is prerendered from fixtures and never calls the API. Add each Vercel production or preview origin to the API's `REVORA_CORS_ORIGINS`; wildcards are rejected. See the root `README.md` for the full deployment guide.
