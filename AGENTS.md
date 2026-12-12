@@ -11,9 +11,9 @@ Read this file before changing code. If it conflicts with a direct user instruct
 
 ## Current milestone
 
-**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, **cancellation prediction**, **constrained pricing optimization**, and the **M7 agentic revenue assistant** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, LightGBM cancellation risk with a logistic baseline, deterministic capacity-constrained pricing recommendations with versioned runs, and a LangGraph assistant with allowlisted tools, evidence citation, durable conversations, and owner/admin-approved pricing generation.
+**M1.1 — Database foundation**, **M1.2 — Authentication**, **M1.3 — Organization onboarding**, **M2 — Hotels**, **M3 — CSV booking ingestion**, the deterministic **M4 analytics slice**, **demand forecasting**, **cancellation prediction**, **constrained pricing optimization**, the **M7 agentic revenue assistant**, and **M8 live booking integration and public demo** are implemented. This covers Supabase email/password auth with SSR sessions, FastAPI JWT verification, `/me`, organization create/list, membership listing, onboarding, a protected dashboard shell, hotel CRUD, canonical CSV preview/import with duplicate protection, import history, a labelled synthetic sample, realized/booked revenue analytics, LightGBM demand forecasts with a seasonal-naive baseline, LightGBM cancellation risk with a logistic baseline, deterministic capacity-constrained pricing recommendations with versioned runs, a LangGraph assistant with allowlisted tools, evidence citation, durable conversations, and owner/admin-approved pricing generation, reservation management with audit history, versioned API-key booking events with idempotency and stale-event handling, hotel-scoped hashed credentials, freshness indicators, operational rate limits, and a public fixture-only `/demo`.
 
-Room types, pricing policies, automatic rate pushing, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
+Room types, pricing policies, automatic rate pushing, billing, and advanced dashboards are not implemented. Ownership transfer, invitations, password reset, and MFA are not implemented. Subscription plans, billing, and payment processing are explicitly out of scope. Do not start the next milestone without explicit approval, and keep the repository small, deployable, and easy to review.
 
 ## Source of truth
 
@@ -86,6 +86,10 @@ data              Small sample data; generated data is gitignored
 - Never trust a client-provided organization ID; validate membership on every request.
 - Return `404` for cross-tenant resources to avoid enumeration.
 - Keep audit logs append-only. Validate uploads by size, type, and encoding.
+- Never store integration API keys in plaintext; store a secure hash and a short prefix, show the key once, and scope it to one hotel's booking ingestion only.
+- Make inbound booking events idempotent per hotel and event ID, serialize per-booking writes, ignore stale timestamps, and never let integration events overwrite ordinary CSV or synthetic imports.
+- Keep the public `/demo` fully static and fixture-driven. It must not call private APIs, the database, training jobs, or the LLM, and must not read private data.
+- Rate-limit external ingestion, the assistant, model training, and pricing generation with structured `429` responses. These are operational safeguards, not subscription entitlements.
 - Do not log secrets, tokens, passwords, or guest PII.
 - Keep the Supabase service-role key server-side only; do not use it for normal business requests.
 - Escape CSV exports against formula injection. Rate-limit expensive endpoints.

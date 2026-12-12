@@ -80,6 +80,9 @@ export default function Home() {
             <a className="transition hover:text-ink" href="#principles">
               Principles
             </a>
+            <Link className="font-medium text-primary transition hover:text-primary-hover" href="/demo">
+              Explore demo
+            </Link>
           </nav>
 
           <div className="flex items-center gap-2">
@@ -129,7 +132,14 @@ export default function Home() {
                   <ArrowIcon className="h-4 w-4" />
                 </Link>
                 <Link
-                  className="inline-flex items-center justify-center rounded-md border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink transition hover:border-line-strong hover:bg-canvas"
+                  className="inline-flex items-center justify-center gap-2 rounded-md border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink transition hover:border-line-strong hover:bg-canvas"
+                  href="/demo"
+                >
+                  Explore the interactive demo
+                  <ArrowIcon className="h-4 w-4" />
+                </Link>
+                <Link
+                  className="inline-flex items-center justify-center rounded-md px-2 py-3 text-sm font-medium text-muted transition hover:text-ink sm:px-3"
                   href="/login"
                 >
                   Sign in to Revora

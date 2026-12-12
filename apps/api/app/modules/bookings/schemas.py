@@ -23,6 +23,137 @@ class BookingRow(BaseModel):
     channel: str
 
 
+class ReservationSummary(BookingRow):
+    id: UUID
+    source: str
+    data_label: str
+    version: int
+    created_at: datetime
+    updated_at: datetime
+    last_event_source: str | None = None
+
+
+class ReservationListResponse(BaseModel):
+    items: list[ReservationSummary]
+    total: int
+    page: int
+    page_size: int
+    last_synchronization_at: datetime | None = None
+    latest_booking_change_at: datetime | None = None
+
+
+class ReservationWrite(BaseModel):
+    external_booking_id: str | None = Field(default=None, max_length=128)
+    booking_date: date
+    arrival_date: date
+    departure_date: date
+    status: str = "confirmed"
+    room_quantity: int
+    adr: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    market_segment: str
+    room_type: str
+    channel: str
+
+
+class ReservationUpdate(BaseModel):
+    booking_date: date | None = None
+    arrival_date: date | None = None
+    departure_date: date | None = None
+    status: str | None = None
+    room_quantity: int | None = None
+    adr: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    market_segment: str | None = None
+    room_type: str | None = None
+    channel: str | None = None
+
+
+class ReservationAuditEntry(BaseModel):
+    id: UUID
+    event_type: str
+    actor_type: str
+    actor_label: str | None = None
+    summary: str
+    changes: dict[str, object] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ReservationDetail(ReservationSummary):
+    audit: list[ReservationAuditEntry] = Field(default_factory=list)
+
+
+class IntegrationCredentialCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class IntegrationCredentialSummary(BaseModel):
+    id: UUID
+    name: str
+    key_prefix: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+
+class IntegrationCredentialCreated(IntegrationCredentialSummary):
+    key: str
+
+
+class IntegrationEventSummary(BaseModel):
+    id: UUID
+    event_id: str
+    event_type: str
+    event_timestamp: datetime
+    source: str
+    external_booking_id: str
+    status: str
+    message: str | None = None
+    booking_id: UUID | None = None
+    processed_at: datetime | None = None
+    created_at: datetime
+
+
+class IntegrationStatus(BaseModel):
+    last_successful_sync_at: datetime | None = None
+    latest_event_at: datetime | None = None
+    events: list[IntegrationEventSummary] = Field(default_factory=list)
+
+
+class BookingEventV1(BaseModel):
+    event_id: str = Field(min_length=1, max_length=128)
+    event_type: str
+    event_timestamp: datetime
+    source: str = Field(min_length=1, max_length=120)
+    external_booking_id: str = Field(min_length=1, max_length=128)
+    booking_date: date
+    arrival_date: date
+    departure_date: date
+    status: str
+    room_quantity: int
+    adr: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    market_segment: str
+    room_type: str
+    channel: str
+
+
+class BookingEventResult(BaseModel):
+    event_id: str
+    status: str
+    message: str
+    booking_id: UUID | None = None
+    external_booking_id: str
+    processed_at: datetime | None = None
+
+
+class DataFreshnessResponse(BaseModel):
+    latest_booking_change_at: datetime | None = None
+    forecast_trained_at: datetime | None = None
+    cancellation_trained_at: datetime | None = None
+    pricing_generated_at: datetime | None = None
+    bookings_newer_than_forecast: bool = False
+    bookings_newer_than_cancellation: bool = False
+    bookings_newer_than_pricing: bool = False
+
+
 class BookingPreviewError(BaseModel):
     row: int
     message: str

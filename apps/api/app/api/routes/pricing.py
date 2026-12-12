@@ -6,7 +6,8 @@ import uuid
 
 from fastapi import APIRouter, Query, status
 
-from app.api.deps import CurrentUser, TenantDb
+from app.api.deps import AppSettings, CurrentUser, TenantDb
+from app.core.rate_limit import enforce_rate_limit
 from app.modules.hotels import service as hotel_service
 from app.modules.ml.lifecycle import hotel_today
 from app.modules.pricing import service
@@ -73,7 +74,10 @@ def generate_pricing(
     payload: PricingGenerateRequest,
     user: CurrentUser,
     session: TenantDb,
+    settings: AppSettings,
 ) -> PricingResponse:
+    if settings.rate_limit_enabled:
+        enforce_rate_limit("pricing", str(user.id), settings.pricing_rate_limit_per_minute, 60)
     hotel = hotel_service.get_hotel(session, hotel_id)
     result = service.generate(session, hotel, user.id, hotel_today(hotel.timezone), payload)
     session.commit()

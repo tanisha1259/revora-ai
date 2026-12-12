@@ -612,3 +612,199 @@ def test_agent_service_queries_do_not_recurse_for_management(
                 session, hotel, ANALYST, agent_seeded["conversation"]
             )
             assert detail.pending_approval is not None
+
+
+@contextmanager
+def _as_credential(engine: Engine, credential_id: uuid.UUID) -> Iterator[object]:
+    with engine.begin() as connection:
+        connection.exec_driver_sql("SET LOCAL ROLE revora_app")
+        connection.execute(
+            text("SELECT set_config('app.integration_credential_id', :credential_id, true)"),
+            {"credential_id": str(credential_id)},
+        )
+        yield connection
+
+
+def _refused(connection, statement, parameters) -> None:
+    savepoint = connection.begin_nested()
+    with pytest.raises(DBAPIError):
+        connection.execute(statement, parameters)
+    savepoint.rollback()
+
+
+@pytest.fixture
+def integration_seeded(database: Engine, seeded: Engine) -> Iterator[dict[str, uuid.UUID]]:
+    ids = {
+        "hotel": uuid.uuid4(),
+        "active": uuid.uuid4(),
+        "revoked": uuid.uuid4(),
+    }
+    active_hash = "a" * 64
+    revoked_hash = "b" * 64
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO public.hotels "
+                "(id, organization_id, name, location, timezone, currency, "
+                "room_capacity, created_by) "
+                "VALUES (:id, :organization_id, 'Integration Hotel', 'Test', 'UTC', "
+                "'USD', 10, :created_by)"
+            ),
+            {"id": ids["hotel"], "organization_id": ORG_A, "created_by": OWNER},
+        )
+        for credential_id, name, key_hash, revoked_at, revoked_by in (
+            (ids["active"], "Active PMS", active_hash, None, None),
+            (ids["revoked"], "Revoked PMS", revoked_hash, "now()", OWNER),
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO public.integration_credentials "
+                    "(id, organization_id, hotel_id, name, key_prefix, key_hash, "
+                    "created_by, revoked_at, revoked_by) "
+                    "VALUES (:id, :organization_id, :hotel_id, :name, 'rvr_test', "
+                    ":key_hash, :created_by, "
+                    + ("now()" if revoked_at else "NULL")
+                    + ", :revoked_by)"
+                ),
+                {
+                    "id": credential_id,
+                    "organization_id": ORG_A,
+                    "hotel_id": ids["hotel"],
+                    "name": name,
+                    "key_hash": key_hash,
+                    "created_by": OWNER,
+                    "revoked_by": revoked_by,
+                },
+            )
+    yield ids
+
+
+def test_credential_tracks_last_used_only_for_its_own_row(
+    database: Engine, integration_seeded: dict[str, uuid.UUID]
+):
+    with _as_credential(database, integration_seeded["active"]) as connection:
+        updated = connection.execute(
+            text("UPDATE public.integration_credentials SET last_used_at = now() WHERE id = :id"),
+            {"id": integration_seeded["active"]},
+        )
+        assert updated.rowcount == 1
+        sibling = connection.execute(
+            text("UPDATE public.integration_credentials SET last_used_at = now() WHERE id = :id"),
+            {"id": integration_seeded["revoked"]},
+        )
+        assert sibling.rowcount == 0
+
+    with database.connect() as connection:
+        active = connection.execute(
+            text("SELECT last_used_at FROM public.integration_credentials WHERE id = :id"),
+            {"id": integration_seeded["active"]},
+        ).scalar_one()
+        sibling = connection.execute(
+            text("SELECT last_used_at FROM public.integration_credentials WHERE id = :id"),
+            {"id": integration_seeded["revoked"]},
+        ).scalar_one()
+
+    assert active is not None
+    assert sibling is None
+
+
+def test_credential_cannot_revoke_itself_or_change_protected_fields(
+    database: Engine, integration_seeded: dict[str, uuid.UUID]
+):
+    active = integration_seeded["active"]
+    with _as_credential(database, active) as connection:
+        _refused(
+            connection,
+            text("UPDATE public.integration_credentials SET revoked_at = now() WHERE id = :id"),
+            {"id": active},
+        )
+        _refused(
+            connection,
+            text("UPDATE public.integration_credentials SET key_hash = :hash WHERE id = :id"),
+            {"hash": "c" * 64, "id": active},
+        )
+        _refused(
+            connection,
+            text("UPDATE public.integration_credentials SET hotel_id = :hotel_id WHERE id = :id"),
+            {"hotel_id": uuid.uuid4(), "id": active},
+        )
+
+    with database.connect() as connection:
+        row = connection.execute(
+            text(
+                "SELECT revoked_at, revoked_by, key_hash, hotel_id "
+                "FROM public.integration_credentials WHERE id = :id"
+            ),
+            {"id": active},
+        ).one()
+
+    assert row.revoked_at is None
+    assert row.revoked_by is None
+    assert row.key_hash == "a" * 64
+    assert row.hotel_id == integration_seeded["hotel"]
+
+
+def test_revoked_credential_cannot_unrevoke_itself_or_read_the_hotel(
+    database: Engine, integration_seeded: dict[str, uuid.UUID]
+):
+    revoked = integration_seeded["revoked"]
+    with _as_credential(database, revoked) as connection:
+        restored = connection.execute(
+            text(
+                "UPDATE public.integration_credentials "
+                "SET revoked_at = NULL, revoked_by = NULL WHERE id = :id"
+            ),
+            {"id": revoked},
+        )
+        assert restored.rowcount == 0
+        visible_hotels = connection.execute(text("SELECT count(*) FROM public.hotels")).scalar_one()
+        assert visible_hotels == 0
+
+    with database.connect() as connection:
+        row = connection.execute(
+            text(
+                "SELECT revoked_at, revoked_by FROM public.integration_credentials WHERE id = :id"
+            ),
+            {"id": revoked},
+        ).one()
+
+    assert row.revoked_at is not None
+    assert row.revoked_by == OWNER
+    with database.connect() as connection:
+        resolved = connection.execute(
+            text("SELECT count(*) FROM app.resolve_integration_credential(:key_hash)"),
+            {"key_hash": "b" * 64},
+        ).scalar_one()
+    assert resolved == 0
+
+
+def test_owner_can_revoke_and_resolution_stops(
+    database: Engine, integration_seeded: dict[str, uuid.UUID]
+):
+    active = integration_seeded["active"]
+    with _as_user(database, OWNER) as connection:
+        revoked = connection.execute(
+            text(
+                "UPDATE public.integration_credentials "
+                "SET revoked_at = now(), revoked_by = :revoked_by "
+                "WHERE id = :id AND revoked_at IS NULL"
+            ),
+            {"revoked_by": OWNER, "id": active},
+        )
+        assert revoked.rowcount == 1
+
+    with database.connect() as connection:
+        row = connection.execute(
+            text(
+                "SELECT revoked_at, revoked_by FROM public.integration_credentials WHERE id = :id"
+            ),
+            {"id": active},
+        ).one()
+        resolved = connection.execute(
+            text("SELECT count(*) FROM app.resolve_integration_credential(:key_hash)"),
+            {"key_hash": "a" * 64},
+        ).scalar_one()
+
+    assert row.revoked_at is not None
+    assert row.revoked_by == OWNER
+    assert resolved == 0

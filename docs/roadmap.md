@@ -24,10 +24,12 @@ Target: functional MVP in roughly 30 days, with a minimal deployment early.
 | M5 | Forecasting | Baselines, trained model, rolling-origin backtest, intervals, UI |
 | M6 | Pricing | Constrained optimizer, simulations, recommendations, scenarios, audit |
 | M7 | Agentic AI | LangGraph workflow, assistant, provider adapter, approvals, fallback |
-| M8 | Billing | Simulated plans, entitlements, billing UI |
-| M9 | Hardening | Security, E2E, performance, deployment, synthetic demo |
+| M8 | Live booking integration and public demo | Reservation management, API-key booking events, hashed credentials, freshness, rate limits, `/demo` |
+| M9 | Production deployment and hardening | Security review, E2E, performance, deployment, operational verification |
 
 M2 and M3 are complete, including the deterministic M4 metrics slice: stay expansion, realized versus booked revenue, daily/monthly trends, segment and channel breakdowns, and the Analytics UI. The forecasting and cancellation slices are implemented: leakage-safe LightGBM models, chronological baselines, validation-only model selection, stored model versions, forecasts with intervals, a bounded recursive backtest, and future-booking risk scores with pagination. The constrained pricing optimizer, simulations, common-scenario comparison, and recommendation UI are implemented as advisory output; human approval is limited to generating pricing runs, and pricing policies and room types remain open. The M7 assistant is implemented with a bounded LangGraph workflow, allowlisted tools, evidence citations, durable conversations, a deterministic guided fallback, and owner/admin approval before a pricing run is generated. Forecast, cancellation, pricing, and assistant evidence reflects synthetic or sample history and is not a live accuracy or uplift claim.
+
+M8 is implemented: reservation management with valid status transitions and append-only audit history; versioned inbound booking events with idempotency, duplicate protection, stale-event handling, advisory and row locks, and structured outcomes; hotel-scoped hashed credentials shown once and revocable; freshness indicators; process-local operational rate limits; and a public `/demo` that uses bundled synthetic fixtures only. Subscription plans, billing, and payment processing are explicitly out of scope and deferred.
 
 ## 30-day outline
 

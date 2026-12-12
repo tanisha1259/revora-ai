@@ -205,3 +205,13 @@ def parse_booking_csv(content: bytes) -> CsvParseResult:
 
 def template_csv() -> bytes:
     return (",".join(CANONICAL_HEADERS) + "\n").encode("utf-8")
+
+
+def validate_booking_values(values: dict[str, str]) -> CanonicalBooking:
+    """Validate one canonical booking built from API fields.
+
+    The API reuses the CSV validation rules by normalizing values to strings,
+    so reservation management and imports cannot drift apart.
+    """
+
+    return _parse_row(values)

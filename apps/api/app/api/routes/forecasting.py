@@ -6,7 +6,8 @@ import uuid
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import CurrentUser, TenantDb
+from app.api.deps import AppSettings, CurrentUser, TenantDb
+from app.core.rate_limit import enforce_rate_limit
 from app.modules.forecasting import service
 from app.modules.forecasting.schemas import ForecastModelSummary, ForecastResponse
 from app.modules.hotels import service as hotel_service
@@ -20,7 +21,10 @@ def train_forecast(
     hotel_id: uuid.UUID,
     user: CurrentUser,
     session: TenantDb,
+    settings: AppSettings,
 ) -> ForecastModelSummary:
+    if settings.rate_limit_enabled:
+        enforce_rate_limit("model", str(user.id), settings.model_rate_limit_per_minute, 60)
     hotel = hotel_service.get_hotel(session, hotel_id)
     result = service.train(session, hotel, user.id, hotel_today(hotel.timezone))
     session.commit()

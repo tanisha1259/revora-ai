@@ -5,11 +5,12 @@ import { AnalyticsFilters } from "@/components/app/analytics-filters";
 import { OccupancyChart, RevenueBar, RevenueChart } from "@/components/app/charts";
 import { DataProvenance } from "@/components/app/data-provenance";
 import { ArrowIcon, CalendarIcon, HotelIcon } from "@/components/icons";
-import { ApiError, fetchAnalytics, listHotels, type AnalyticsResponse } from "@/lib/api";
+import { ApiError, fetchAnalytics, fetchFreshness, listHotels, type AnalyticsResponse, type DataFreshness } from "@/lib/api";
 import { getMe, requireAuth } from "@/lib/auth";
 import {
   formatCurrency,
   formatDate,
+  formatDateTime,
   formatMoneyExact,
   formatNumber,
   formatPercent,
@@ -93,6 +94,7 @@ export default async function AnalyticsPage({
   const end = query.end ?? defaults.end;
 
   let analytics: AnalyticsResponse | null = null;
+  let freshness: DataFreshness | null = null;
   let loadError: string | null = null;
   try {
     analytics = await fetchAnalytics(accessToken, selectedHotel.id, start, end);
@@ -104,6 +106,11 @@ export default async function AnalyticsPage({
       error instanceof Error
         ? error.message
         : "Analytics could not be loaded for this property.";
+  }
+  try {
+    freshness = await fetchFreshness(accessToken, selectedHotel.id);
+  } catch {
+    freshness = null;
   }
 
   return (
@@ -143,6 +150,20 @@ export default async function AnalyticsPage({
       />
 
       {analytics ? <DataProvenance labels={analytics.data_labels} /> : null}
+
+      {freshness &&
+      (freshness.bookings_newer_than_forecast ||
+        freshness.bookings_newer_than_cancellation ||
+        freshness.bookings_newer_than_pricing) ? (
+        <div className="rounded-md border border-amber-200 bg-warning-soft px-4 py-3 text-sm text-warning">
+          Booking data changed after a stored model run. Latest booking change{" "}
+          {formatDateTime(freshness.latest_booking_change_at)} · forecast{" "}
+          {formatDateTime(freshness.forecast_trained_at)} · cancellation{" "}
+          {formatDateTime(freshness.cancellation_trained_at)} · pricing{" "}
+          {formatDateTime(freshness.pricing_generated_at)}. Regenerate from each page; stored runs
+          keep their original timestamps and are never presented as live.
+        </div>
+      ) : null}
 
       {loadError ? (
         <section className="rounded-lg border border-red-200 bg-red-50 px-5 py-4">

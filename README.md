@@ -19,6 +19,12 @@ Revora AI is a multi-tenant B2B SaaS platform for hotel revenue intelligence.
 - LightGBM demand forecasting with a seasonal-naive baseline, leakage-safe features, chronological backtests, recursive 7/14/30/90-day forecasts, validation-derived intervals, and realized-versus-predicted charts
 - LightGBM cancellation scoring with a logistic-regression baseline, booking-time-only features, chronological precision/recall/F1/ROC-AUC/PR-AUC/calibration, risk bands, and evidence factors for future confirmed bookings
 - Deterministic, capacity-constrained pricing recommendations with configurable floors, ceilings, maximum daily change, elasticity assumptions, three strategies, elasticity sensitivity, common-scenario strategy comparison, and per-day simulated revenue explanations
+- Reservation management with search, date and status filters, manual create, edit, valid status transitions, cancellation, detail views, and append-only audit history; cancelled stays are preserved
+- Versioned `booking.created` / `booking.updated` / `booking.cancelled` integration events with idempotency, duplicate detection, stale/out-of-order handling, advisory and row locks, and structured outcomes
+- Hotel-scoped, hashed integration credentials shown once, limited to booking ingestion, with revocation and last-used tracking
+- Data freshness indicators comparing the latest booking change with stored forecast, cancellation, and pricing runs
+- Operational rate limits for integration ingestion, the assistant, model training, and pricing generation with structured `429` guidance
+- Public `/demo` with bundled deterministic synthetic fixtures, interactive local booking changes, and no database, private data, training, or LLM calls
 - LangGraph revenue assistant with allowlisted read-only tools, evidence-backed answers, provider-optional guided fallback, durable conversations, and owner/admin approval for pricing generation. Approval resume reconstructs durable state from the database rather than relying on in-process LangGraph checkpoints.
 - Versioned model runs with stored provenance, feature schema, metrics, predictions, and joblib artifacts under a configurable directory
 - Responsive Next.js workspace shell with functional Hotels, Analytics, Forecasting, Cancellation Risk, Pricing, and AI Insights modules
@@ -119,6 +125,13 @@ REVORA_MIGRATION_DATABASE_URL=postgresql+psycopg://postgres.<project-ref>:<migra
 # Optional: directory for app-generated model artifacts (default var/model-artifacts)
 # REVORA_MODEL_ARTIFACT_DIR=var/model-artifacts
 
+# Operational rate limits (not subscription entitlements). Defaults shown.
+REVORA_RATE_LIMIT_ENABLED=true
+REVORA_INTEGRATION_RATE_LIMIT_PER_MINUTE=120
+REVORA_AGENT_RATE_LIMIT_PER_MINUTE=30
+REVORA_MODEL_RATE_LIMIT_PER_MINUTE=10
+REVORA_PRICING_RATE_LIMIT_PER_MINUTE=20
+
 # Optional OpenAI-compatible adapter for the revenue assistant. Without these,
 # the assistant runs deterministic guided analysis and labels itself as such.
 # REVORA_AGENT_LLM_API_KEY=<provider-api-key>
@@ -157,7 +170,7 @@ Run from `apps/api`, only with explicit approval for cloud databases:
 
 Never use `create_all()` for production migrations. Review every generated migration.
 
-The initial migration expects Supabase `auth.users` and creates the tenancy tables, `revora_app`, `revora_runtime`, RLS policies, helper functions, grants, and the last-owner guard. Revision `0003_hotels_bookings` adds hotels, booking imports, and bookings with forced RLS, column-level grants, and consistency policies. Revision `0004_synthetic_reset` adds the synthetic-replacement guard, `0005_forecasting_cancellations` adds the append-only demand and cancellation model-run tables with forced RLS, `0006_pricing_recommendations` adds pricing configuration and versioned recommendation runs with forced RLS, and `0007_agentic_intelligence` adds agent conversations, runs, messages, durable workflow state and approvals with forced RLS, column-scoped grants, and the pricing common-scenario column. Validate the chain offline before applying:
+The initial migration expects Supabase `auth.users` and creates the tenancy tables, `revora_app`, `revora_runtime`, RLS policies, helper functions, grants, and the last-owner guard. Revision `0003_hotels_bookings` adds hotels, booking imports, and bookings with forced RLS, column-level grants, and consistency policies. Revision `0004_synthetic_reset` adds the synthetic-replacement guard, `0005_forecasting_cancellations` adds the append-only demand and cancellation model-run tables with forced RLS, `0006_pricing_recommendations` adds pricing configuration and versioned recommendation runs with forced RLS, `0007_agentic_intelligence` adds agent conversations, runs, messages, durable workflow state and approvals with forced RLS, column-scoped grants, and the pricing common-scenario column, `0010_reservation_integration` adds nullable-import manual/integration bookings, append-only audit history, hashed hotel credentials, inbound event history, freshness helpers, and their RLS policies, and `0011_credential_protection` restores scoped own-row credential visibility and guards credential rows against self-revocation, self-unrevocation, and protected-field mutation. Applied migrations are immutable. Validate the chain offline before applying:
 
 ```bash
 cd apps/api
@@ -223,6 +236,14 @@ For the agent tables and the nonrecursive 0008 policies, run the agent-specific 
 
 It seeds temporary agent rows in one transaction, confirms creator visibility, owner/admin approval access without conversation access, denial for analysts, and rolls everything back. It never runs migrations and never touches existing hotels or bookings.
 
+For the reservation and integration tables, run the M8 check with the same disposable users and environment variables after `0011` is applied:
+
+```bash
+./.venv/Scripts/python.exe scripts/verify_m8_integration_rls.py
+```
+
+It seeds two tenants, hotels, a CSV import, reservations, and hashed credentials in one transaction. It verifies credential hotel scoping, cross-tenant denial, reservation and event inserts, duplicate-event protection, self-revocation and protected-field mutation denial, legitimate `last_used_at` tracking, owner/admin revocation, revoked-credential denial, and rollback. It never runs migrations, never commits, and leaves no rows behind.
+
 ## Quality checks
 
 ```bash
@@ -253,10 +274,10 @@ npm run lint:web && npm run typecheck:web && npm run build:web
 ## Verification status
 
 - Tenancy and hotel/booking migrations applied through `0003_hotels_bookings`; live hotel creation, synthetic import, duplicate rejection, analytics, and overview verification succeeded.
-- `0004_synthetic_reset`, `0005_forecasting_cancellations`, `0006_pricing_recommendations`, and `0007_agentic_intelligence` are written and offline-validated; apply them with explicit approval before using synthetic replacement, the model-run tables, pricing, or the assistant.
+- The migration chain through `0011_credential_protection` is applied to the development Supabase project after explicit approval. The chain is also validated offline with `alembic upgrade head --sql`.
 - Live two-user tenant-isolation verification passed against the development Supabase project.
 - Database rollback, forced RLS, role permissions, and least-privilege runtime access verified for M1.
-- Backend: **184 passed, 10 optional integration tests skipped**; Ruff check pass.
+- Backend: **237 passed, 19 optional integration tests skipped**; Ruff check and format pass.
 - Frontend: ESLint, TypeScript check, and production build pass.
 - Forecasting, cancellation, and pricing metrics and simulations come from deterministic synthetic data and synthetic tests; they are evaluation evidence, not claims about live hotel accuracy or realized uplift. Assistant tests mock the LLM; no billed provider calls run in CI.
 - Remaining limitation: the two-user live check cannot exercise every synthetic analyst/viewer permutation; the opt-in local integration suite covers the full matrix. Integration tests have also not been run in this environment because no local PostgreSQL test database was configured. The hotel/booking cross-tenant RLS spot check below has not been executed in this environment.
@@ -267,6 +288,49 @@ Canonical CSV columns: `booking_id`, `booking_date`, `arrival_date`, `departure_
 
 The hotel detail page provides the template, preview, import, import history, and an explicitly labelled synthetic sample covering roughly two years with seasonality and cancellations. The sample adapts rates and demand to the hotel currency and room capacity; INR uses plausible mid-market room rates. Importing the same file twice for a hotel returns `409`; booking IDs are unique per hotel. Replacing the synthetic sample requires typing `DELETE SYNTHETIC` and deletes only synthetic-sample imports and bookings, never uploaded rows. Inserts and deletes run in bounded batches so hosted statement timeouts are not exceeded; failures log a sanitized operation stage and SQLSTATE.
 
+## Reservation management and integration API
+
+Reservations are managed from `/dashboard/reservations`. Owners and admins can create, edit, transition, and cancel; all organization members can read. Completed, cancelled, and no-show reservations are preserved and audited; terminal statuses cannot be edited or cancelled again. Manual and integration bookings do not require a CSV import, while ordinary imports never silently overwrite existing bookings.
+
+External systems post versioned events to `POST /integrations/bookings/events` with the header `X-Integration-Key`. The schema requires `event_id`, `event_type` (`booking.created`, `booking.updated`, or `booking.cancelled`), `event_timestamp`, `source`, `external_booking_id`, `booking_date`, `arrival_date`, `departure_date`, `status`, `room_quantity`, `adr`, `market_segment`, `room_type`, and `channel`, for example:
+
+```json
+{
+  "event_id": "evt-0001",
+  "event_type": "booking.updated",
+  "event_timestamp": "2026-06-10T12:00:00Z",
+  "source": "PMS",
+  "external_booking_id": "B-1001",
+  "booking_date": "2026-06-01",
+  "arrival_date": "2026-06-10",
+  "departure_date": "2026-06-12",
+  "status": "confirmed",
+  "room_quantity": 2,
+  "adr": "175.00",
+  "market_segment": "Leisure",
+  "room_type": "Deluxe",
+  "channel": "Direct"
+}
+```
+
+Responses return `processed`, `duplicate`, `stale`, or `rejected`. Duplicate event IDs are detected per hotel, older timestamps are ignored, and updates may safely arrive before creates. Events never overwrite `csv_upload` or `synthetic_sample` bookings; those return `rejected` and remain in event history. Event IDs and per-booking writes are serialized with advisory locks plus row locks, and the unique constraint on `(hotel_id, event_id)` closes the concurrent retry race.
+
+Credentials are hotel-scoped and shown once; only a SHA-256 hash and prefix are stored. They can only ingest bookings for their hotel and cannot read analytics, AI output, account data, or other hotels. Revocation is immediate. Owners and admins manage keys from `/dashboard/integrations`; other members can view status.
+
+Run the local simulator against a development API:
+
+```bash
+cd apps/api
+REVORA_INTEGRATION_KEY="rvr_..." ./.venv/Scripts/python.exe scripts/simulate_pms.py \
+  --hotel-id <hotel-uuid> --base-url http://127.0.0.1:8001
+```
+
+Operational rate limits are process-local and configurable: integration `120/min` per credential, assistant `30/min` per user, model training `10/min`, and pricing generation `20/min`. A `429` includes `Retry-After` and `retry_after_seconds`. Multi-instance deployments must add a shared store such as Redis.
+
+## Public demo
+
+`/demo` is unauthenticated and fully static. It uses bundled deterministic synthetic fixtures for a hotel overview, revenue KPIs, a precomputed forecast, cancellation risk, pricing recommendations, an example assistant conversation and approval, and local booking creation/cancellation that updates the displayed simulated KPIs. It never calls the API, database, training jobs, or the LLM, never reads private data, and writes only to browser state.
+
 ## Not implemented yet
 
-Room types, pricing policies, automatic rate pushing, billing, audit-log UI, ownership transfer, invitations, password reset, and MFA. Pricing recommendations are advisory simulations, not automatic rate pushes; elasticity is an explicit assumption, not a learned causal fact. Forecast and cancellation models are trained on realized history, not external market signals, and the LLM never invents metrics. The assistant proposes a pricing run; it never modifies external prices and only executes after owner/admin approval. Do not start the next milestone without approval.
+Room types, pricing policies, automatic rate pushing, billing, ownership transfer, invitations, password reset, and MFA. Pricing recommendations are advisory simulations, not automatic rate pushes; elasticity is an explicit assumption, not a learned causal fact. Forecast and cancellation models are trained on realized history, not external market signals, and the LLM never invents metrics. The assistant proposes a pricing run; it never modifies external prices and only executes after owner/admin approval. Do not start the next milestone without approval.

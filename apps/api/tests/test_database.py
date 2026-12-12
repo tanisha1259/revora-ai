@@ -211,7 +211,11 @@ def test_pooled_session_state_is_reset_before_reuse():
 
     db_session.reset_pooled_session_state(connection)
 
-    assert connection.cursor().calls == ["RESET ROLE", "RESET app.current_user_id"]
+    assert connection.cursor().calls == [
+        "RESET ROLE",
+        "RESET app.current_user_id",
+        "RESET app.integration_credential_id",
+    ]
 
 
 def test_ping_database_uses_only_a_privilege_free_probe(monkeypatch):

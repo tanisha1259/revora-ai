@@ -7,17 +7,22 @@ import logging
 import os
 import time
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, sqlstate_from
 from app.modules.bookings.analytics import MixedCurrencyError, calculate_analytics
-from app.modules.bookings.csv_import import CanonicalBooking, parse_booking_csv
-from app.modules.bookings.models import Booking, BookingImport
+from app.modules.bookings.csv_import import (
+    BOOKING_STATUSES,
+    CanonicalBooking,
+    parse_booking_csv,
+    validate_booking_values,
+)
+from app.modules.bookings.models import Booking, BookingAudit, BookingImport, IntegrationEvent
 from app.modules.bookings.schemas import (
     AnalyticsResponse,
     BookingImportHistoryItem,
@@ -25,6 +30,12 @@ from app.modules.bookings.schemas import (
     BookingPreviewError,
     BookingPreviewSummary,
     BookingRow,
+    ReservationAuditEntry,
+    ReservationDetail,
+    ReservationListResponse,
+    ReservationSummary,
+    ReservationUpdate,
+    ReservationWrite,
     SyntheticReplaceSummary,
 )
 from app.modules.bookings.synthetic import SAMPLE_FILENAME, generate_sample_csv
@@ -168,6 +179,8 @@ def import_bookings(
                     "hotel_id": hotel.id,
                     "import_id": import_id,
                     "external_booking_id": row.external_booking_id,
+                    "source": source,
+                    "data_label": data_label,
                     "booking_date": row.booking_date,
                     "arrival_date": row.arrival_date,
                     "departure_date": row.departure_date,
@@ -267,6 +280,387 @@ def list_bookings(
     ]
 
 
+def _reservation_summary(record: Booking) -> ReservationSummary:
+    return ReservationSummary(
+        id=record.id,
+        external_booking_id=record.external_booking_id,
+        booking_date=record.booking_date,
+        arrival_date=record.arrival_date,
+        departure_date=record.departure_date,
+        status=record.status,
+        room_quantity=record.room_quantity,
+        adr=record.adr,
+        currency=record.currency,
+        market_segment=record.market_segment,
+        room_type=record.room_type,
+        channel=record.channel,
+        source=record.source,
+        data_label=record.data_label,
+        version=record.version,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        last_event_source=record.last_event_source,
+    )
+
+
+def _audit_entry(record: BookingAudit) -> ReservationAuditEntry:
+    return ReservationAuditEntry(
+        id=record.id,
+        event_type=record.event_type,
+        actor_type=record.actor_type,
+        actor_label=record.actor_label,
+        summary=record.summary,
+        changes=record.changes,
+        created_at=record.created_at,
+    )
+
+
+def _write_values(
+    payload: ReservationWrite | ReservationUpdate, current: Booking | None
+) -> dict[str, str]:
+    def value(name: str) -> str:
+        candidate = getattr(payload, name, None)
+        if candidate is not None:
+            return str(candidate)
+        if current is None:
+            return ""
+        return str(getattr(current, name))
+
+    external_id = getattr(payload, "external_booking_id", None) or (
+        current.external_booking_id
+        if current is not None
+        else f"MAN-{uuid.uuid4().hex[:12].upper()}"
+    )
+    return {
+        "booking_id": str(external_id),
+        "booking_date": value("booking_date"),
+        "arrival_date": value("arrival_date"),
+        "departure_date": value("departure_date"),
+        "status": value("status"),
+        "room_quantity": value("room_quantity"),
+        "adr": value("adr"),
+        "market_segment": value("market_segment"),
+        "room_type": value("room_type"),
+        "channel": value("channel"),
+    }
+
+
+def _validate_reservation(
+    payload: ReservationWrite | ReservationUpdate, current: Booking | None = None
+) -> CanonicalBooking:
+    try:
+        return validate_booking_values(_write_values(payload, current))
+    except ValueError as exc:
+        raise AppError(str(exc), code="invalid_reservation", status_code=422) from exc
+
+
+STATUS_TRANSITIONS: dict[str, set[str]] = {
+    "confirmed": {"checked_in", "cancelled", "no_show"},
+    "checked_in": {"checked_out", "cancelled"},
+    "checked_out": set(),
+    "cancelled": set(),
+    "no_show": set(),
+}
+TERMINAL_STATUSES = {"checked_out", "cancelled", "no_show"}
+
+
+def _assert_transition(current: str, requested: str) -> None:
+    if requested == current:
+        return
+    if requested not in BOOKING_STATUSES:
+        raise AppError(
+            f"status must be one of: {', '.join(BOOKING_STATUSES)}.",
+            code="invalid_status",
+            status_code=422,
+        )
+    if requested not in STATUS_TRANSITIONS.get(current, set()):
+        raise AppError(
+            f"A {current} reservation cannot transition to {requested}.",
+            code="invalid_status_transition",
+            status_code=409,
+        )
+
+
+def _audit(
+    session: Session,
+    *,
+    hotel: Hotel,
+    booking: Booking,
+    profile_id: uuid.UUID,
+    event_type: str,
+    summary: str,
+    changes: dict[str, object] | None = None,
+    actor_type: str = "user",
+    actor_label: str | None = None,
+) -> None:
+    session.execute(
+        insert(BookingAudit).values(
+            id=uuid.uuid4(),
+            organization_id=hotel.organization_id,
+            hotel_id=hotel.id,
+            booking_id=booking.id,
+            event_type=event_type,
+            actor_type=actor_type,
+            actor_id=profile_id if actor_type == "user" else None,
+            actor_label=actor_label,
+            summary=summary[:255],
+            changes=changes or {},
+        )
+    )
+
+
+def _get_reservation(
+    session: Session, hotel: Hotel, booking_id: uuid.UUID, *, lock: bool = False
+) -> Booking:
+    statement = select(Booking).where(Booking.id == booking_id, Booking.hotel_id == hotel.id)
+    if lock:
+        statement = statement.with_for_update()
+    record = session.execute(statement).scalar_one_or_none()
+    if record is None:
+        raise AppError("Reservation not found.", code="reservation_not_found", status_code=404)
+    return record
+
+
+def list_reservations(
+    session: Session,
+    hotel: Hotel,
+    profile_id: uuid.UUID,
+    *,
+    search: str | None = None,
+    status: str | None = None,
+    arrival_from: date | None = None,
+    arrival_to: date | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> ReservationListResponse:
+    hotel_service.require_member(session, hotel.organization_id, profile_id)
+    conditions = [Booking.hotel_id == hotel.id]
+    if search:
+        pattern = f"%{search.strip()[:120]}%"
+        conditions.append(
+            or_(
+                Booking.external_booking_id.ilike(pattern),
+                Booking.room_type.ilike(pattern),
+                Booking.market_segment.ilike(pattern),
+                Booking.channel.ilike(pattern),
+            )
+        )
+    if status:
+        if status not in BOOKING_STATUSES:
+            raise AppError("Unknown reservation status.", code="invalid_status", status_code=422)
+        conditions.append(Booking.status == status)
+    if arrival_from:
+        conditions.append(Booking.arrival_date >= arrival_from)
+    if arrival_to:
+        conditions.append(Booking.arrival_date <= arrival_to)
+
+    total = session.execute(
+        select(func.count()).select_from(Booking).where(*conditions)
+    ).scalar_one()
+    rows = session.execute(
+        select(Booking)
+        .where(*conditions)
+        .order_by(Booking.arrival_date.desc(), Booking.external_booking_id.asc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    ).scalars()
+    last_sync = session.execute(
+        select(func.max(IntegrationEvent.processed_at)).where(
+            IntegrationEvent.hotel_id == hotel.id,
+            IntegrationEvent.status == "processed",
+        )
+    ).scalar_one()
+    latest_change = session.execute(
+        select(func.max(Booking.updated_at)).where(Booking.hotel_id == hotel.id)
+    ).scalar_one()
+    return ReservationListResponse(
+        items=[_reservation_summary(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        last_synchronization_at=last_sync,
+        latest_booking_change_at=latest_change,
+    )
+
+
+def get_reservation(
+    session: Session, hotel: Hotel, profile_id: uuid.UUID, booking_id: uuid.UUID
+) -> ReservationDetail:
+    hotel_service.require_member(session, hotel.organization_id, profile_id)
+    record = _get_reservation(session, hotel, booking_id)
+    audits = session.execute(
+        select(BookingAudit)
+        .where(BookingAudit.booking_id == record.id)
+        .order_by(BookingAudit.created_at.desc())
+        .limit(100)
+    ).scalars()
+    summary = _reservation_summary(record)
+    return ReservationDetail(**summary.model_dump(), audit=[_audit_entry(row) for row in audits])
+
+
+def create_reservation(
+    session: Session, hotel: Hotel, profile_id: uuid.UUID, payload: ReservationWrite
+) -> ReservationDetail:
+    hotel_service.require_management(session, hotel.organization_id, profile_id)
+    canonical = _validate_reservation(payload)
+    existing = session.execute(
+        select(Booking.id).where(
+            Booking.hotel_id == hotel.id,
+            Booking.external_booking_id == canonical.external_booking_id,
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise AppError(
+            "A reservation with this booking ID already exists.",
+            code="duplicate_reservation",
+            status_code=409,
+        )
+    booking_id = uuid.uuid4()
+    try:
+        session.execute(
+            insert(Booking).values(
+                id=booking_id,
+                organization_id=hotel.organization_id,
+                hotel_id=hotel.id,
+                import_id=None,
+                external_booking_id=canonical.external_booking_id,
+                source="manual",
+                data_label="uploaded",
+                booking_date=canonical.booking_date,
+                arrival_date=canonical.arrival_date,
+                departure_date=canonical.departure_date,
+                status=canonical.status,
+                room_quantity=canonical.room_quantity,
+                adr=canonical.adr,
+                currency=hotel.currency,
+                market_segment=canonical.market_segment,
+                room_type=canonical.room_type,
+                channel=canonical.channel,
+            )
+        )
+    except IntegrityError as exc:
+        raise AppError(
+            "The reservation conflicts with existing data.",
+            code="duplicate_reservation",
+            status_code=409,
+        ) from exc
+    record = _get_reservation(session, hotel, booking_id)
+    _audit(
+        session,
+        hotel=hotel,
+        booking=record,
+        profile_id=profile_id,
+        event_type="created",
+        summary="Reservation created manually.",
+    )
+    return get_reservation(session, hotel, profile_id, booking_id)
+
+
+def update_reservation(
+    session: Session,
+    hotel: Hotel,
+    profile_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    payload: ReservationUpdate,
+) -> ReservationDetail:
+    hotel_service.require_management(session, hotel.organization_id, profile_id)
+    record = _get_reservation(session, hotel, booking_id, lock=True)
+    if record.status in TERMINAL_STATUSES:
+        raise AppError(
+            "Completed, cancelled, and no-show reservations are preserved and cannot be edited.",
+            code="reservation_terminal",
+            status_code=409,
+        )
+    canonical = _validate_reservation(payload, record)
+    _assert_transition(record.status, canonical.status)
+    candidate = {
+        "booking_date": canonical.booking_date,
+        "arrival_date": canonical.arrival_date,
+        "departure_date": canonical.departure_date,
+        "status": canonical.status,
+        "room_quantity": canonical.room_quantity,
+        "adr": canonical.adr,
+        "market_segment": canonical.market_segment,
+        "room_type": canonical.room_type,
+        "channel": canonical.channel,
+    }
+    changes: dict[str, object] = {}
+    for field, new_value in candidate.items():
+        old_value = getattr(record, field)
+        if old_value != new_value:
+            changes[field] = {
+                "from": str(old_value) if old_value is not None else None,
+                "to": str(new_value) if new_value is not None else None,
+            }
+            setattr(record, field, new_value)
+    if changes:
+        result = session.execute(
+            update(Booking)
+            .where(Booking.id == record.id, Booking.version == record.version)
+            .values(**candidate, version=record.version + 1, updated_at=datetime.now(UTC))
+        )
+        if result.rowcount != 1:
+            raise AppError(
+                "The reservation changed concurrently. Reload and try again.",
+                code="reservation_conflict",
+                status_code=409,
+            )
+        event_type = "status_changed" if "status" in changes else "updated"
+        _audit(
+            session,
+            hotel=hotel,
+            booking=record,
+            profile_id=profile_id,
+            event_type=event_type,
+            summary=(
+                f"Reservation status changed to {canonical.status}."
+                if event_type == "status_changed"
+                else "Reservation details updated."
+            ),
+            changes=changes,
+        )
+        session.expire(record)
+    return get_reservation(session, hotel, profile_id, booking_id)
+
+
+def cancel_reservation(
+    session: Session, hotel: Hotel, profile_id: uuid.UUID, booking_id: uuid.UUID
+) -> ReservationDetail:
+    hotel_service.require_management(session, hotel.organization_id, profile_id)
+    record = _get_reservation(session, hotel, booking_id, lock=True)
+    if record.status == "cancelled":
+        return get_reservation(session, hotel, profile_id, booking_id)
+    if record.status in {"checked_out", "no_show"}:
+        raise AppError(
+            f"A {record.status} reservation cannot be cancelled.",
+            code="invalid_status_transition",
+            status_code=409,
+        )
+    previous = record.status
+    session.execute(
+        update(Booking)
+        .where(Booking.id == record.id, Booking.version == record.version)
+        .values(status="cancelled", version=record.version + 1, updated_at=datetime.now(UTC))
+    )
+    _audit(
+        session,
+        hotel=hotel,
+        booking=record,
+        profile_id=profile_id,
+        event_type="cancelled",
+        summary=f"Reservation cancelled (was {previous}).",
+        changes={"status": {"from": previous, "to": "cancelled"}},
+    )
+    session.expire(record)
+    return get_reservation(session, hotel, profile_id, booking_id)
+
+
+def latest_booking_change_at(session: Session, hotel: Hotel) -> datetime | None:
+    return session.execute(
+        select(func.max(Booking.updated_at)).where(Booking.hotel_id == hotel.id)
+    ).scalar_one()
+
+
 def analytics(
     session: Session,
     hotel: Hotel,
@@ -303,8 +697,7 @@ def analytics(
         )
     ).scalars()
     data_labels = session.execute(
-        select(BookingImport.data_label)
-        .join(Booking, Booking.import_id == BookingImport.id)
+        select(Booking.data_label)
         .where(
             Booking.hotel_id == hotel.id,
             Booking.arrival_date <= end,

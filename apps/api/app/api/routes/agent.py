@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, Query
 
 from app.api.deps import AppSettings, CurrentUser, TenantDb
+from app.core.rate_limit import enforce_rate_limit
 from app.modules.agent import service
 from app.modules.agent.schemas import (
     AgentApprovalDecision,
@@ -72,6 +73,8 @@ def agent_query(
     settings: AppSettings,
 ) -> AgentQueryResponse:
     hotel = hotel_service.get_hotel(session, hotel_id)
+    if settings.rate_limit_enabled:
+        enforce_rate_limit("agent", str(user.id), settings.agent_rate_limit_per_minute, 60)
     result = service.query(session, hotel, user.id, settings, payload)
     session.commit()
     return result

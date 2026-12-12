@@ -23,16 +23,16 @@ export function formatCompactCurrency(value: number, currency: string): string {
   }
 }
 
-export function formatMoneyExact(value: number, currency: string): string {
+export function formatMoneyExact(value: number | string, currency: string): string {
   try {
     return new Intl.NumberFormat("en", {
       style: "currency",
       currency,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(value);
+    }).format(typeof value === "string" ? Number(value) : value);
   } catch {
-    return `${currency} ${value.toFixed(2)}`;
+    return `${currency} ${Number(value).toFixed(2)}`;
   }
 }
 
@@ -69,7 +69,10 @@ export function formatShortDate(value: string): string {
   });
 }
 
-export function formatDateTime(value: string): string {
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) {
     return value;

@@ -7,7 +7,8 @@ from typing import Literal
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import CurrentUser, TenantDb
+from app.api.deps import AppSettings, CurrentUser, TenantDb
+from app.core.rate_limit import enforce_rate_limit
 from app.modules.cancellations import service
 from app.modules.cancellations.schemas import CancellationModelSummary, CancellationResponse
 from app.modules.hotels import service as hotel_service
@@ -23,7 +24,10 @@ def train_cancellation(
     hotel_id: uuid.UUID,
     user: CurrentUser,
     session: TenantDb,
+    settings: AppSettings,
 ) -> CancellationModelSummary:
+    if settings.rate_limit_enabled:
+        enforce_rate_limit("model", str(user.id), settings.model_rate_limit_per_minute, 60)
     hotel = hotel_service.get_hotel(session, hotel_id)
     result = service.train(session, hotel, user.id, hotel_today(hotel.timezone))
     session.commit()

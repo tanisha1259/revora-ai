@@ -50,8 +50,14 @@ def _error_response(
     message: str,
     details: Any = None,
 ) -> JSONResponse:
+    headers: dict[str, str] = {}
+    if status_code == 429 and isinstance(details, dict):
+        retry_after = details.get("retry_after_seconds")
+        if isinstance(retry_after, int) and retry_after > 0:
+            headers["Retry-After"] = str(retry_after)
     return JSONResponse(
         status_code=status_code,
+        headers=headers,
         content={
             "error": {
                 "code": code,

@@ -62,7 +62,8 @@ export type BookingRow = {
   departure_date: string;
   status: string;
   room_quantity: number;
-  adr: number;
+  /** Decimal string from the API (for example "10000.00"); never a float. */
+  adr: string;
   currency: string;
   market_segment: string;
   room_type: string;
@@ -110,6 +111,98 @@ export type SyntheticReplaceSummary = {
   deleted_bookings: number;
   deleted_imports: number;
   import_summary: BookingImportSummary;
+};
+
+export type ReservationSummary = BookingRow & {
+  id: string;
+  source: string;
+  data_label: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  last_event_source: string | null;
+};
+
+export type ReservationAuditEntry = {
+  id: string;
+  event_type: string;
+  actor_type: string;
+  actor_label: string | null;
+  summary: string;
+  changes: Record<string, unknown>;
+  created_at: string;
+};
+
+export type ReservationDetail = ReservationSummary & {
+  audit: ReservationAuditEntry[];
+};
+
+export type ReservationListResponse = {
+  items: ReservationSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+  last_synchronization_at: string | null;
+  latest_booking_change_at: string | null;
+};
+
+export type ReservationInput = {
+  external_booking_id?: string | null;
+  booking_date: string;
+  arrival_date: string;
+  departure_date: string;
+  status: string;
+  room_quantity: number;
+  /** Decimal string, for example "10000.00", to preserve cents exactly. */
+  adr: string;
+  market_segment: string;
+  room_type: string;
+  channel: string;
+};
+
+export type ReservationUpdate = Partial<Omit<ReservationInput, "external_booking_id">>;
+
+export type IntegrationCredentialSummary = {
+  id: string;
+  name: string;
+  key_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+
+export type IntegrationCredentialCreated = IntegrationCredentialSummary & {
+  key: string;
+};
+
+export type IntegrationEventSummary = {
+  id: string;
+  event_id: string;
+  event_type: string;
+  event_timestamp: string;
+  source: string;
+  external_booking_id: string;
+  status: string;
+  message: string | null;
+  booking_id: string | null;
+  processed_at: string | null;
+  created_at: string;
+};
+
+export type IntegrationStatus = {
+  last_successful_sync_at: string | null;
+  latest_event_at: string | null;
+  events: IntegrationEventSummary[];
+};
+
+export type DataFreshness = {
+  latest_booking_change_at: string | null;
+  forecast_trained_at: string | null;
+  cancellation_trained_at: string | null;
+  pricing_generated_at: string | null;
+  bookings_newer_than_forecast: boolean;
+  bookings_newer_than_cancellation: boolean;
+  bookings_newer_than_pricing: boolean;
 };
 
 export type MetricSet = {
@@ -754,6 +847,133 @@ export function listBookingImports(
 ): Promise<BookingImportHistoryItem[]> {
   return apiFetch<BookingImportHistoryItem[]>(
     `/hotels/${hotelId}/bookings/imports`,
+    accessToken,
+  );
+}
+
+export function listReservations(
+  accessToken: string,
+  hotelId: string,
+  params: {
+    search?: string;
+    status?: string;
+    arrivalFrom?: string;
+    arrivalTo?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+): Promise<ReservationListResponse> {
+  const query = new URLSearchParams();
+  if (params.search) query.set("search", params.search);
+  if (params.status) query.set("status", params.status);
+  if (params.arrivalFrom) query.set("arrival_from", params.arrivalFrom);
+  if (params.arrivalTo) query.set("arrival_to", params.arrivalTo);
+  query.set("page", String(params.page ?? 1));
+  query.set("page_size", String(params.pageSize ?? 25));
+  return apiFetch<ReservationListResponse>(
+    `/hotels/${hotelId}/reservations?${query}`,
+    accessToken,
+  );
+}
+
+export function getReservation(
+  accessToken: string,
+  hotelId: string,
+  reservationId: string,
+): Promise<ReservationDetail> {
+  return apiFetch<ReservationDetail>(
+    `/hotels/${hotelId}/reservations/${reservationId}`,
+    accessToken,
+  );
+}
+
+export function createReservation(
+  accessToken: string,
+  hotelId: string,
+  input: ReservationInput,
+): Promise<ReservationDetail> {
+  return apiFetch<ReservationDetail>(
+    `/hotels/${hotelId}/reservations`,
+    accessToken,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function updateReservation(
+  accessToken: string,
+  hotelId: string,
+  reservationId: string,
+  input: ReservationUpdate,
+): Promise<ReservationDetail> {
+  return apiFetch<ReservationDetail>(
+    `/hotels/${hotelId}/reservations/${reservationId}`,
+    accessToken,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function cancelReservation(
+  accessToken: string,
+  hotelId: string,
+  reservationId: string,
+): Promise<ReservationDetail> {
+  return apiFetch<ReservationDetail>(
+    `/hotels/${hotelId}/reservations/${reservationId}/cancel`,
+    accessToken,
+    { method: "POST" },
+  );
+}
+
+export function fetchFreshness(
+  accessToken: string,
+  hotelId: string,
+): Promise<DataFreshness> {
+  return apiFetch<DataFreshness>(
+    `/analytics/freshness?hotel_id=${hotelId}`,
+    accessToken,
+  );
+}
+
+export function listIntegrationCredentials(
+  accessToken: string,
+  hotelId: string,
+): Promise<IntegrationCredentialSummary[]> {
+  return apiFetch<IntegrationCredentialSummary[]>(
+    `/hotels/${hotelId}/integrations/credentials`,
+    accessToken,
+  );
+}
+
+export function createIntegrationCredential(
+  accessToken: string,
+  hotelId: string,
+  name: string,
+): Promise<IntegrationCredentialCreated> {
+  return apiFetch<IntegrationCredentialCreated>(
+    `/hotels/${hotelId}/integrations/credentials`,
+    accessToken,
+    { method: "POST", body: JSON.stringify({ name }) },
+  );
+}
+
+export function revokeIntegrationCredential(
+  accessToken: string,
+  hotelId: string,
+  credentialId: string,
+): Promise<IntegrationCredentialSummary> {
+  return apiFetch<IntegrationCredentialSummary>(
+    `/hotels/${hotelId}/integrations/credentials/${credentialId}/revoke`,
+    accessToken,
+    { method: "POST" },
+  );
+}
+
+export function fetchIntegrationStatus(
+  accessToken: string,
+  hotelId: string,
+): Promise<IntegrationStatus> {
+  return apiFetch<IntegrationStatus>(
+    `/hotels/${hotelId}/integrations/events`,
     accessToken,
   );
 }

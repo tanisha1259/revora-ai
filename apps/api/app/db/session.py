@@ -78,6 +78,7 @@ def reset_pooled_session_state(dbapi_connection: Any) -> None:
     with dbapi_connection.cursor() as cursor:
         cursor.execute("RESET ROLE")
         cursor.execute("RESET app.current_user_id")
+        cursor.execute("RESET app.integration_credential_id")
 
 
 @lru_cache(maxsize=1)
@@ -120,6 +121,24 @@ def _apply_tenant_context(connection: Any, user_id: uuid.UUID) -> None:
     )
 
 
+def _apply_integration_context(connection: Any, credential_id: uuid.UUID) -> None:
+    """Apply the API-key ingestion identity for this transaction only.
+
+    The credential id is transaction-local and is always re-derived from a
+    hashed key by a SECURITY DEFINER helper before it is set.
+    """
+
+    if connection.dialect.name != "postgresql":
+        return
+
+    role = get_settings().database_runtime_role
+    connection.exec_driver_sql(f"SET LOCAL ROLE {role}")
+    connection.exec_driver_sql(
+        "SELECT set_config('app.integration_credential_id', %s, true)",
+        (str(credential_id),),
+    )
+
+
 @event.listens_for(Session, "after_begin")
 def _apply_identity_at_transaction_start(
     session: Session,
@@ -134,9 +153,12 @@ def _apply_identity_at_transaction_start(
     """
 
     user_id = session.info.get("revora_user_id")
-    if not user_id:
+    if user_id:
+        _apply_tenant_context(connection, uuid.UUID(str(user_id)))
         return
-    _apply_tenant_context(connection, uuid.UUID(str(user_id)))
+    credential_id = session.info.get("revora_integration_credential_id")
+    if credential_id:
+        _apply_integration_context(connection, uuid.UUID(str(credential_id)))
 
 
 def set_tenant_identity(session: Session, user_id: uuid.UUID | str) -> None:
@@ -146,6 +168,42 @@ def set_tenant_identity(session: Session, user_id: uuid.UUID | str) -> None:
     session.info["revora_user_id"] = str(normalized)
     if session.in_transaction():
         _apply_tenant_context(session.connection(), normalized)
+
+
+def set_integration_identity(session: Session, credential_id: uuid.UUID | str) -> None:
+    """Set the resolved API-key credential identity for the current session."""
+
+    normalized = (
+        credential_id if isinstance(credential_id, uuid.UUID) else uuid.UUID(str(credential_id))
+    )
+    session.info["revora_integration_credential_id"] = str(normalized)
+    if session.in_transaction():
+        _apply_integration_context(session.connection(), normalized)
+
+
+def resolve_integration_identity(session: Session, key_hash: str) -> dict[str, Any] | None:
+    """Resolve a hashed API key through the narrow SECURITY DEFINER helper.
+
+    The helper is executed after switching to the RLS application role. It is
+    the only operation that can read a credential by hash without an
+    authenticated user, and it returns no secret material.
+    """
+
+    role = get_settings().database_runtime_role
+    session.execute(text(f"SET LOCAL ROLE {role}"))
+    row = (
+        session.execute(
+            text(
+                "SELECT credential_id, hotel_id, organization_id, credential_name "
+                "FROM app.resolve_integration_credential(:key_hash)"
+            ),
+            {"key_hash": key_hash},
+        )
+        .mappings()
+        .first()
+    )
+    session.rollback()
+    return dict(row) if row is not None else None
 
 
 @contextmanager

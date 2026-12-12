@@ -8,18 +8,22 @@ import { LogoutButton } from "@/components/app/logout-button";
 import {
   AgentIcon,
   AnalyticsIcon,
+  CalendarIcon,
   CancellationIcon,
   ForecastIcon,
   HotelIcon,
+  IsolationIcon,
   LogoMark,
   MenuIcon,
   OverviewIcon,
   PricingIcon,
+  ShieldIcon,
 } from "@/components/icons";
 
 const navigation = [
   { label: "Overview", href: "/dashboard", icon: OverviewIcon, soon: false },
   { label: "Hotels", href: "/dashboard/hotels", icon: HotelIcon, soon: false },
+  { label: "Reservations", href: "/dashboard/reservations", icon: CalendarIcon, soon: false },
   { label: "Analytics", href: "/dashboard/analytics", icon: AnalyticsIcon, soon: false },
   { label: "Forecasting", href: "/dashboard/forecasting", icon: ForecastIcon, soon: false },
   {
@@ -30,6 +34,8 @@ const navigation = [
   },
   { label: "Pricing", href: "/dashboard/pricing", icon: PricingIcon, soon: false },
   { label: "AI Insights", href: "/dashboard/ai-insights", icon: AgentIcon, soon: false },
+  { label: "Integrations", href: "/dashboard/integrations", icon: ShieldIcon, soon: false },
+  { label: "Settings", href: "/dashboard/settings", icon: IsolationIcon, soon: false },
 ];
 
 function initials(name: string | null | undefined, email: string | null | undefined) {

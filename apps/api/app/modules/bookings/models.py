@@ -19,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -27,6 +27,7 @@ from app.db.base import Base
 BOOKING_STATUSES = ("confirmed", "checked_in", "checked_out", "cancelled", "no_show")
 IMPORT_SOURCES = ("csv_upload", "synthetic_sample")
 DATA_LABELS = ("uploaded", "synthetic")
+BOOKING_SOURCES = ("csv_upload", "synthetic_sample", "manual", "integration")
 
 
 class BookingImport(Base):
@@ -135,16 +136,22 @@ class Booking(Base):
         ),
         nullable=False,
     )
-    import_id: Mapped[uuid.UUID] = mapped_column(
+    import_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(
             "booking_imports.id",
             name="fk_bookings_import_id_booking_imports",
             ondelete="CASCADE",
         ),
-        nullable=False,
+        nullable=True,
     )
     external_booking_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'csv_upload'")
+    )
+    data_label: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'uploaded'")
+    )
     booking_date: Mapped[date] = mapped_column(Date, nullable=False)
     arrival_date: Mapped[date] = mapped_column(Date, nullable=False)
     departure_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -155,6 +162,170 @@ class Booking(Base):
     market_segment: Mapped[str] = mapped_column(String(80), nullable=False)
     room_type: Mapped[str] = mapped_column(String(80), nullable=False)
     channel: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    last_event_timestamp: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_event_source: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class BookingAudit(Base):
+    """Append-only audit trail for meaningful reservation changes."""
+
+    __tablename__ = "booking_audit_log"
+    __table_args__ = (
+        CheckConstraint("actor_type IN ('user', 'api_key', 'system')", name="actor_type_allowed"),
+        CheckConstraint(
+            "event_type IN ('created', 'updated', 'status_changed', 'cancelled')",
+            name="event_type_allowed",
+        ),
+        Index("ix_booking_audit_hotel_created", "hotel_id", "created_at"),
+        Index("ix_booking_audit_booking_created", "booking_id", "created_at"),
+        {"implicit_returning": False},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_booking_audit_org"),
+        nullable=False,
+    )
+    hotel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hotels.id", ondelete="CASCADE", name="fk_booking_audit_hotel"),
+        nullable=False,
+    )
+    booking_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("bookings.id", ondelete="CASCADE", name="fk_booking_audit_booking"),
+        nullable=False,
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="SET NULL", name="fk_booking_audit_actor"),
+        nullable=True,
+    )
+    actor_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    summary: Mapped[str] = mapped_column(String(255), nullable=False)
+    changes: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class IntegrationCredential(Base):
+    """Hotel-scoped hashed API credential; plaintext is never stored."""
+
+    __tablename__ = "integration_credentials"
+    __table_args__ = (
+        UniqueConstraint("key_hash", name="uq_integration_credentials_key_hash"),
+        CheckConstraint("char_length(name) BETWEEN 1 AND 80", name="name_length"),
+        CheckConstraint("char_length(key_prefix) BETWEEN 4 AND 16", name="prefix_length"),
+        Index("ix_integration_credentials_hotel", "hotel_id", "created_at"),
+        {"implicit_returning": False},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_integration_credentials_org"),
+        nullable=False,
+    )
+    hotel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hotels.id", ondelete="CASCADE", name="fk_integration_credentials_hotel"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="RESTRICT", name="fk_integration_credentials_creator"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("profiles.id", ondelete="SET NULL", name="fk_integration_credentials_revoker"),
+        nullable=True,
+    )
+
+
+class IntegrationEvent(Base):
+    """Inbound booking event with idempotency and processing outcome."""
+
+    __tablename__ = "integration_events"
+    __table_args__ = (
+        UniqueConstraint("hotel_id", "event_id", name="uq_integration_events_hotel_event"),
+        CheckConstraint(
+            "event_type IN ('booking.created', 'booking.updated', 'booking.cancelled')",
+            name="event_type_allowed",
+        ),
+        CheckConstraint(
+            "status IN ('processed', 'duplicate', 'stale', 'rejected')",
+            name="status_allowed",
+        ),
+        Index("ix_integration_events_hotel_created", "hotel_id", "created_at"),
+        {"implicit_returning": False},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_integration_events_org"),
+        nullable=False,
+    )
+    hotel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hotels.id", ondelete="CASCADE", name="fk_integration_events_hotel"),
+        nullable=False,
+    )
+    credential_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "integration_credentials.id",
+            ondelete="SET NULL",
+            name="fk_integration_events_credential",
+        ),
+        nullable=True,
+    )
+    event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(120), nullable=False)
+    external_booking_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    message: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payload: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    booking_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("bookings.id", ondelete="SET NULL", name="fk_integration_events_booking"),
+        nullable=True,
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

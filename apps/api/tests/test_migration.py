@@ -239,3 +239,60 @@ def test_agent_policies_are_nonrecursive_and_use_guarded_helpers():
     assert messages_table == "agent_messages"
     assert "app.agent_conversation_owned(" in messages_body
     assert "app.has_org_role(" in messages_body
+
+
+def _last_policy(sql: str, name: str) -> str:
+    pattern = re.compile(
+        rf"CREATE POLICY\s+{name}\s+ON\s+public\.integration_credentials(.*?);",
+        re.DOTALL,
+    )
+    matches = pattern.findall(sql)
+    assert matches, f"policy {name} was not rendered"
+    return matches[-1]
+
+
+def test_integration_credential_protection_migration_renders_guard():
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.attributes["database_url"] = "postgresql+psycopg://user:password@localhost:5432/postgres"
+    config.output_buffer = io.StringIO()
+
+    command.upgrade(config, "head", sql=True)
+
+    rendered = config.output_buffer.getvalue()
+
+    # 0011 restores own-row visibility so last_used_at tracking and UPDATE
+    # targeting work, while owner/admin visibility remains.
+    select_body = _last_policy(rendered, "integration_credentials_select")
+    assert "id = app.integration_credential_id()" in select_body
+    assert "app.integration_credential_matches(hotel_id, organization_id)" in select_body
+    assert "app.has_org_role(" in select_body
+
+    update_body = _last_policy(rendered, "integration_credentials_update")
+    assert "revoked_at IS NULL" in update_body
+    assert "revoked_by IS NULL" in update_body
+
+    guard_start = rendered.index("CREATE OR REPLACE FUNCTION app.protect_integration_credential()")
+    guard = rendered[guard_start:]
+    for field in (
+        "id",
+        "organization_id",
+        "hotel_id",
+        "name",
+        "key_prefix",
+        "key_hash",
+        "created_by",
+        "created_at",
+        "revoked_at",
+        "revoked_by",
+    ):
+        assert f"NEW.{field} IS DISTINCT FROM OLD.{field}" in guard
+    assert "Integration credentials can only update their own row." in guard
+    assert "Integration credentials cannot modify protected fields." in guard
+    assert "CREATE TRIGGER integration_credentials_protect" in guard
+    # The guard only reads transaction-local identity, so it must not run with
+    # the migration role's privileges.
+    assert "SECURITY DEFINER" not in guard.split("CREATE TRIGGER")[0]
+
+    # last_used_at remains writable for credentials; protected revocation
+    # columns stay writable for owner/admin revocation and are guarded per row.
+    assert "GRANT UPDATE (last_used_at, revoked_at, revoked_by)" in rendered

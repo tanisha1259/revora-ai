@@ -45,15 +45,16 @@ Current backend modules:
 - `modules/auth/` — Supabase JWT verification and current-user schemas
 - `modules/tenancy/` — profiles, organizations, memberships, onboarding service
 - `modules/hotels/` — hotel models, validation, role-aware service
-- `modules/bookings/` — canonical CSV validation, imports, synthetic sample, analytics
+- `modules/bookings/` — canonical CSV validation, imports, synthetic sample, analytics, reservation management, audit history, and freshness
+- `modules/integrations/` — hotel-scoped hashed credentials and inbound booking event processing
 - `modules/forecasting/` — leakage-safe daily demand features, LightGBM training, recursive forecasts, run persistence
 - `modules/cancellations/` — booking-time feature engineering, classification, calibration, future-booking risk scoring
 - `modules/pricing/` — framework-independent constrained optimizer, revenue simulation, configuration and versioned run persistence
 - `modules/agent/` — framework-independent LangGraph workflow, allowlisted tools, OpenAI-compatible adapter, conversations, durable state, and approvals
 - `modules/ml/` — shared model-run locking, freshness checks, and artifact persistence
 - `modules/system/` — health, version, readiness
-- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, analytics, forecasting, cancellations, pricing, and the agent
-- `api/deps.py` — verified-user and RLS-scoped session dependencies
+- `api/routes/` — thin HTTP routers for system, auth, organizations, hotels, bookings, reservations, integrations, analytics, forecasting, cancellations, pricing, and the agent
+- `api/deps.py` — verified-user and RLS-scoped session dependencies, including the API-key integration context
 
 Create a module only when it contains working code and tests. Do not import FastAPI into future ML or agent modules.
 
@@ -87,6 +88,16 @@ Supabase Auth owns credentials and sessions. The Next.js app uses `@supabase/ssr
 | `GET /hotels/{id}/bookings/sample.csv` | Downloads the labelled synthetic dataset |
 | `POST /hotels/{id}/bookings/sample` | Imports the labelled synthetic dataset |
 | `POST /hotels/{id}/bookings/synthetic/replace` | Confirms and replaces only synthetic-sample imports and bookings |
+| `GET /hotels/{id}/reservations` | Paginated reservations with search, status, and arrival-date filters |
+| `POST /hotels/{id}/reservations` | Owner/admin creates a manual reservation with canonical validation |
+| `GET/PATCH /hotels/{id}/reservations/{reservation_id}` | Detail with audit history; owner/admin edits non-terminal reservations |
+| `POST /hotels/{id}/reservations/{reservation_id}/cancel` | Owner/admin cancels and preserves history |
+| `GET /hotels/{id}/integrations/credentials` | Owner/admin lists credential names, prefixes, timestamps, and revocation state |
+| `POST /hotels/{id}/integrations/credentials` | Owner/admin creates a hashed key; plaintext is returned once |
+| `POST /hotels/{id}/integrations/credentials/{credential_id}/revoke` | Owner/admin revokes a credential immediately |
+| `GET /hotels/{id}/integrations/events` | Owner/admin event history and last successful sync |
+| `POST /integrations/bookings/events` | API-key ingestion of a versioned booking event |
+| `GET /analytics/freshness` | Compares latest booking changes with stored forecast, cancellation, and pricing runs |
 | `GET /bookings/template.csv` | Downloads the canonical CSV header |
 | `GET /analytics` | Realized and booked occupancy, ADR, RevPAR, revenue, trends, breakdowns, and data labels |
 | `POST /hotels/{id}/forecast/train` | Owner/admin trains a demand model and stores a new version |
@@ -124,6 +135,15 @@ SET LOCAL ROLE revora_app;
 SELECT set_config('app.current_user_id', '<verified-profile-uuid>', true);
 ```
 
+API-key ingestion uses a separate transaction-local identity. The presented key is hashed and resolved through `app.resolve_integration_credential(text)`, a `SECURITY DEFINER` helper granted only to `revora_app`. The transaction then sets:
+
+```sql
+SET LOCAL ROLE revora_app;
+SELECT set_config('app.integration_credential_id', '<resolved-credential-uuid>', true);
+```
+
+RLS helpers verify the credential's hotel and organization on every statement, so the key can touch only its hotel's bookings, audit rows, event rows, and last-used timestamp. It cannot read analytics, model runs, agent data, account records, or another hotel. Pooled connections reset both identity settings on checkout.
+
 Helper functions in the `app` schema are `SECURITY DEFINER`, schema-qualified, pinned to `search_path = public, pg_temp`, and executable only by `revora_app`. Column-level grants prevent the runtime role from changing IDs, timestamps, or ownership columns.
 
 Policy summary:
@@ -133,7 +153,10 @@ Policy summary:
 - `organization_memberships`: members read; owners manage any membership; admins manage analyst/viewer memberships; users cannot change their own role; admins cannot grant owner/admin.
 - `hotels`: members read; owners/admins insert (with `created_by = app.current_user_id()`) and update. Organization and creator columns are not updatable.
 - `booking_imports`: members read; owners/admins/analysts insert with their own profile as `imported_by`; rows are append-only. Owners/admins can delete only `synthetic_sample` rows.
-- `bookings`: members read; owners/admins/analysts insert only when the hotel and import belong to the same organization. Imports and bookings are never updated in place. Owners/admins can delete only bookings whose import is a `synthetic_sample`.
+- `bookings`: members read; owners/admins/analysts insert ordinary imports only when the hotel and import belong to the same organization; owners/admins also insert manual reservations; the resolved integration credential can insert only `source = 'integration'` rows for its hotel. Updates require owner/admin management or the matching integration credential. Imported CSV and synthetic rows are never updated by integration events. Owners/admins can delete only bookings whose import is a `synthetic_sample`.
+- `booking_audit_log`: members read; owners/admins insert user-attributed changes, and the resolved integration credential inserts API-key-attributed changes for its hotel. Rows are append-only.
+- `integration_credentials`: owners/admins read, insert, and revoke; the matching credential can update only `last_used_at`. Only a SHA-256 hash and prefix are stored.
+- `integration_events`: owners/admins read event history; the resolved credential inserts its own hotel's events. A unique `(hotel_id, event_id)` constraint provides idempotency.
 - `demand_model_runs`, `cancellation_model_runs`: members read; owners/admins insert with `trained_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store metrics, feature schema, predictions, provenance, and an artifact path.
 - `pricing_configs`: members read; owners/admins insert/update with `updated_by = app.current_user_id()` and a hotel in the same organization. One row per hotel.
 - `pricing_recommendation_runs`: members read; owners/admins insert with `created_by = app.current_user_id()` and a hotel in the same organization. Rows are append-only and store constraints, provenance, summary, daily recommendations, sensitivity, common-scenario comparison, assumptions, warnings, and data labels.
@@ -241,8 +264,8 @@ Deployment: Vercel (web), Render (API, plus worker when needed), Supabase (datab
 - Validate LLM output against a strict schema and reject numerically inconsistent text.
 - Dependency and secret scanning in CI.
 
-## 9. Current boundaries (M1–M3)
+## 9. Current boundaries (M1–M8)
 
-Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run/agent tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, constrained deterministic pricing recommendations with versioned runs and common-scenario comparison, the LangGraph revenue assistant with allowlisted tools, evidence citations, deterministic guided fallback, durable conversations, and owner/admin-approved pricing generation, stored model versions, the protected dashboard shell, unit tests, prepared local integration tests, and documentation.
+Included: database configuration, lazy sessions, Session Pooler support, Alembic, tenancy/hotel/booking/model-run/agent/integration tables, RLS, least-privilege roles, transaction-scoped identity, `/ready`, Supabase email/password auth with SSR sessions, JWT verification, `/me`, organization create/list, membership listing, onboarding, hotel CRUD, CSV preview/import with duplicate protection, the labelled synthetic sample, realized and booked revenue analytics, LightGBM demand and cancellation models with deterministic baselines, constrained deterministic pricing recommendations with versioned runs and common-scenario comparison, the LangGraph revenue assistant with allowlisted tools, evidence citations, deterministic guided fallback, durable conversations, and owner/admin-approved pricing generation, stored model versions, the protected dashboard shell, reservation management with audit history, versioned API-key booking ingestion with idempotency and ordering safeguards, hashed hotel credentials, freshness indicators, operational rate limits, the public synthetic demo, unit tests, prepared local integration tests, and documentation.
 
-Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, automatic rate pushing, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, cancellation probabilities are historical estimates rather than guest intent or financial guarantees, and pricing uplift is a simulation assumption rather than validated causal impact. The assistant never modifies external rates and executes only the single approved pricing-generation action.
+Excluded: ownership transfer, invitations, password reset, MFA, room types, pricing policies, automatic rate pushing, billing, and subscriptions. The analytics slice is limited to deterministic metrics, trends, and breakdowns; data-quality exception workflows are not implemented. Forecasting is constrained by realized in-house history, cancellation probabilities are historical estimates rather than guest intent or financial guarantees, and pricing uplift is a simulation assumption rather than validated causal impact. The assistant never modifies external rates and executes only the single approved pricing-generation action. Rate limits are process-local safeguards, not entitlements; multi-instance deployments need a shared store. The public demo is fixture-only and never calls private services.

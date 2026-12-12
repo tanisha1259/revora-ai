@@ -67,6 +67,13 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60)
     model_artifact_dir: str = "var/model-artifacts"
 
+    # Process-local operational protection. Not subscription entitlements.
+    rate_limit_enabled: bool = True
+    integration_rate_limit_per_minute: int = Field(default=120, ge=1, le=10_000)
+    agent_rate_limit_per_minute: int = Field(default=30, ge=1, le=1_000)
+    model_rate_limit_per_minute: int = Field(default=10, ge=1, le=1_000)
+    pricing_rate_limit_per_minute: int = Field(default=20, ge=1, le=1_000)
+
     # Optional OpenAI-compatible LLM provider (for example Groq). The agent
     # falls back to a deterministic guided-analysis mode when this is unset.
     agent_llm_api_key: SecretStr | None = None
