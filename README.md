@@ -5,7 +5,7 @@ Revora AI is an **AI-powered hotel revenue management platform** that combines r
 
 It helps hotel managers understand booking patterns, anticipate future demand, and make informed pricing decisions using machine learning and data-backed recommendations.
 
-**[Live Application](https://revora-ai-nine.vercel.app/)** | **[Interactive Demo](https://revora-ai-nine.vercel.app/demo)** (no sign-in required)
+**Live Application:** https://revora-ai-nine.vercel.app/
 
 ## Why Revora AI?
 
