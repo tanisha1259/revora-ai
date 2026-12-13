@@ -1,13 +1,13 @@
 # Revora AI — Architecture
 
-Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, cancellation prediction, constrained pricing optimization, and the M7 agentic revenue assistant are implemented.
-Last updated: 2026-12-08.
+Status: M1.1 database foundation, M1.2 authentication, M1.3 organization onboarding, M2 hotels, M3 CSV ingestion, the M4 revenue analytics slice, demand forecasting, cancellation prediction, constrained pricing optimization, the M7 agentic revenue assistant, M8 reservation management and inbound booking events, the public demo, and M9 production deployment are implemented.
+Last updated: 2026-12-13.
 
 ## 1. Product scope
 
-Revora AI is a multi-tenant B2B SaaS for hotel revenue intelligence: CSV booking ingestion, occupancy/ADR/RevPAR metrics, demand forecasting, cancellation risk, constrained pricing recommendations, simulations, and human-approved agentic explanations. The LLM is optional; core analytics, forecasts, pricing, and approvals work without it.
+Revora AI is a multi-tenant B2B SaaS for hotel revenue intelligence: CSV booking ingestion, reservation management, inbound PMS booking events, occupancy/ADR/RevPAR metrics, demand forecasting, cancellation risk, constrained pricing recommendations, simulations, and human-approved agentic explanations. The LLM is optional; core analytics, forecasts, pricing, and approvals work without it.
 
-Non-goals for the MVP: PMS/channel-manager integration, automatic rate pushing, competitor scraping, real-time pricing, profit optimization without costs, CRM/marketing, mobile, SSO, and compliance certification.
+Non-goals for the MVP: automatic rate pushing, outbound channel-manager synchronization, competitor scraping, real-time pricing, profit optimization without costs, CRM/marketing, mobile, SSO, and compliance certification.
 
 ## 2. Approved decisions
 
@@ -19,7 +19,7 @@ Non-goals for the MVP: PMS/channel-manager integration, automatic rate pushing, 
 | Database | PostgreSQL on Supabase, SQLAlchemy 2.x + Psycopg 3 |
 | Migrations | Alembic (never `create_all()` in production) |
 | Auth / storage | Supabase |
-| ML | Pandas, NumPy, scikit-learn, XGBoost, SHAP |
+| ML | LightGBM, scikit-learn baselines, Pandas, NumPy, joblib |
 | Agents | LangGraph with a provider-independent LLM adapter |
 | Jobs / payments | Inline first; Redis + RQ only when justified. Simulated subscriptions, then Stripe test mode |
 | Hosting | Vercel (web), Render (API) |
@@ -116,6 +116,12 @@ Supabase Auth owns credentials and sessions. The Next.js app uses `@supabase/ssr
 | `POST /hotels/{id}/agent/approvals/{approval_id}/decision` | Owner/admin approves or rejects a proposed pricing generation |
 
 The frontend onboarding flow creates the first organization, then redirects to `/dashboard`. The dashboard fetches `/me` on the server with the SSR access token. Overview, Hotels, hotel detail, Analytics, Forecasting, Cancellation Risk, Pricing, and AI Insights are functional; AI Insights shows the assistant's provider mode and never invents metrics.
+
+### Booking integration events
+
+`POST /integrations/bookings/events` accepts versioned `booking.created`, `booking.updated`, and `booking.cancelled` events authenticated with a hotel-scoped `X-Integration-Key`. The credential is shown once, stored only as a SHA-256 hash plus prefix, limited to booking ingestion for one hotel, and revocable immediately.
+
+Events require `event_id`, `event_type`, `event_timestamp`, `source`, `external_booking_id`, `booking_date`, `arrival_date`, `departure_date`, `status`, `room_quantity`, `adr`, `market_segment`, `room_type`, and `channel`. Responses are `processed`, `duplicate`, `stale`, or `rejected`. Duplicate event IDs are scoped per hotel, older timestamps are ignored, updates may arrive before creates, and advisory plus row locks serialize per-booking writes. Integration events never overwrite ordinary CSV or synthetic imports; those return `rejected` and remain in event history. The full JSON example and local simulator command are in the [development guide](development.md#reservation-and-integration-api).
 
 ### Database roles
 
