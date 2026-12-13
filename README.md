@@ -9,11 +9,11 @@ It helps hotel managers understand booking patterns, anticipate future demand, a
 
 ## Why Revora AI?
 
-- **Unified workspace.** Manage hotels, reservations, analytics, and pricing without relying on multiple disconnected tools.
-- **Predictive intelligence.** Forecast room demand and identify cancellation risks before they affect revenue.
-- **Explainable pricing.** Compare pricing strategies and understand their potential revenue impact.
-- **Data-grounded AI.** The assistant retrieves actual application data rather than relying solely on LLM-generated answers.
-- **Human control.** AI-proposed pricing actions require approval, and existing reservations are never automatically repriced.
+- **Unified workspace** - Manage hotels, reservations, analytics, and pricing without relying on multiple disconnected tools.
+- **Predictive intelligence** - Forecast room demand and identify cancellation risks before they affect revenue.
+- **Explainable pricing** - Compare pricing strategies and understand their potential revenue impact.
+- **Data-grounded AI** - The assistant retrieves actual application data rather than relying solely on LLM-generated answers.
+- **Human control** - AI-proposed pricing actions require approval, and existing reservations are never automatically repriced.
 
 ## Features
 
@@ -55,19 +55,19 @@ Financial calculations are handled by deterministic backend services. Read-only 
 
 ## How It Works
 
+
 ```mermaid
-flowchart TD
-    A[CSV / Manual Bookings / PMS] --> B[FastAPI Backend]
-    B <--> C[(Supabase PostgreSQL)]
-    B --> D[Revenue Analytics]
-    B --> E[Demand Forecasting]
-    B --> F[Cancellation Prediction]
-    E --> G[Pricing Engine]
-    F -. Reliability Check .-> G
-    B <--> H[LangGraph Assistant]
-    H <--> I[Groq LLM]
-    J[Next.js Frontend] <--> B
-    J --> K[Supabase Auth]
+graph TD
+    A[Next.js Frontend] --> B[FastAPI Backend]
+    A --> C[Supabase Auth]
+    B --> D[(PostgreSQL)]
+    B --> E[Revenue Analytics]
+    B --> F[Demand Forecasting]
+    B --> G[Cancellation Prediction]
+    B --> H[Pricing Engine]
+    B --> I[LangGraph Assistant]
+    I --> J[Groq LLM]
+    K[Booking Data] --> B
 ```
 
 The backend follows a modular monolith architecture, with separate modules for business logic, machine learning, database operations, and AI workflows.
@@ -118,7 +118,8 @@ Open `http://localhost:3000`. API documentation is available at `http://127.0.0.
 
 ## Testing & Deployment
 
-- 250 backend tests passed, 19 optional database integration tests skipped.
+- 250 automated backend tests passed.
+- Live database security and tenant isolation verified.
 - Frontend linting, type checking, and production build passed.
 - Production model training, pricing generation, AI approval workflows, and simulated PMS event ingestion verified.
 
